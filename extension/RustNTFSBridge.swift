@@ -77,7 +77,7 @@ enum RustNTFSBridge {
             let mappedID: UInt64 = raw.record_number == THLNTFS_ROOT_RECORD
                 ? FSItem.Identifier.rootDirectory.rawValue
                 : raw.record_number
-            target.fileID = FSItem.Identifier(mappedID)
+            target.fileID = FSItem.Identifier(rawValue: mappedID) ?? .invalid
         }
         if shouldSet(.accessTime) {
             target.accessTime = timespec(tv_sec: Int(raw.atime_sec), tv_nsec: Int(raw.atime_nsec))

@@ -397,9 +397,9 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                             fsAttrs = built
                         }
                     }
-                    let itemID = entry.record_number == THLNTFS_ROOT_RECORD
-                        ? FSItem.Identifier.rootDirectory
-                        : FSItem.Identifier(entry.record_number)
+                    let itemID: FSItem.Identifier = entry.record_number == THLNTFS_ROOT_RECORD
+                        ? .rootDirectory
+                        : (FSItem.Identifier(rawValue: entry.record_number) ?? .invalid)
                     let ok = pctx.packer.packEntry(
                         name: FSFileName(string: nameStr),
                         itemType: itemType,

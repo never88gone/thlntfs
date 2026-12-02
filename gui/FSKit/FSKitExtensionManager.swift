@@ -61,11 +61,13 @@ public final class FSKitExtensionManager: ObservableObject {
 
     /// 打开系统设置 -> 通用 -> 登录项与扩展（文件系统扩展面板）
     public func openSystemExtensionSettings() {
+        #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
             if FSClient.shared.openFileSystemExtensionsSettings() {
                 return
             }
         }
+        #endif
         if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
             NSWorkspace.shared.open(url)
         }
