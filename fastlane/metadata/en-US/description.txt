@@ -1,0 +1,14 @@
+THLNTFS is a modern NTFS external drive reader, writer, and disk manager built natively for macOS 15.4 and later. Powered by Apple's user-space FSKit framework and a pure Rust NTFS engine, it operates entirely inside the macOS App Sandbox.
+
+Without disabling System Integrity Protection (SIP) or loading third-party kernel extensions (KEXTs), you can safely read and write Windows-formatted NTFS USB drives, SSDs, and external hard disks on your Mac.
+
+KEY FEATURES
+• Native Apple FSKit Architecture: Runs safely as a sandboxed user-space file system module with zero kernel panic risk.
+• Pure Rust Memory-Safe Engine: Supports MFT parsing, B-Tree directory indexing, cluster allocation, and LRU block caching.
+• Visual Disk Dashboard: Inspect partition maps, live capacity breakdown, I/O throughput, and detailed hardware parameters.
+• Lightweight Menu Bar Assistant: Quickly view mounted NTFS drives, open folders in Finder, or safely eject volumes with one click.
+• Safe Dirty-Journal Guard: Detects Windows Fast Startup hibernation or uncleanly ejected volumes to protect your source data.
+• Bilingual & Native SwiftUI: Supports Simplified Chinese and English, Dark/Light appearance, and optional launch at login.
+
+PRIVACY
+THLNTFS is an offline local utility. No account or login is required, it contains no ads, and it never collects or transmits your disk contents or personal data.

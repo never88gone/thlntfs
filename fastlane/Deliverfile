@@ -1,0 +1,29 @@
+app_identifier("com.never88gone.thlntfs")
+platform("osx")
+app_version("1.0.0")
+
+copyright("© 2026 糖葫芦")
+primary_category("UTILITIES")
+
+overwrite_screenshots(true)
+screenshots_path("fastlane/screenshots")
+metadata_path("fastlane/metadata")
+
+precheck_include_in_app_purchases(false)
+
+submission_information({
+  add_id_info_uses_idfa: false,
+  content_rights_contains_third_party_content: false,
+  export_compliance_uses_encryption: false,
+  export_compliance_encryption_updated: false
+})
+
+app_review_information(
+  first_name: ENV["APP_REVIEW_FIRST_NAME"] || "Reviewer",
+  last_name: ENV["APP_REVIEW_LAST_NAME"] || "Contact",
+  phone_number: ENV["APP_REVIEW_PHONE"] || "",
+  email_address: ENV["APP_REVIEW_EMAIL"] || "support@thltv.com",
+  demo_user: "",
+  demo_password: "",
+  notes: "THLNTFS is a pure App Sandbox macOS utility built on Apple FSKit (THLNTFSFileSystem.appex) and a pure Rust NTFS engine. No user account or login is required. After launching, enable the THLNTFSFileSystem extension in System Settings > General > Login Items & Extensions to mount NTFS drives natively."
+)

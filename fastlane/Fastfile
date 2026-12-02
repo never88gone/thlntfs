@@ -1,0 +1,71 @@
+default_platform(:mac)
+
+platform :mac do
+  desc "加载 App Store Connect API Key（需先 source env.sh 注入标准环境变量）"
+  private_lane :load_asc_key do
+    app_store_connect_api_key(
+      key_id: ENV.fetch("APP_STORE_CONNECT_API_KEY_KEY_ID"),
+      issuer_id: ENV.fetch("APP_STORE_CONNECT_API_KEY_ISSUER_ID"),
+      key_filepath: ENV.fetch("APP_STORE_CONNECT_API_KEY_KEY_FILEPATH"),
+      in_house: false
+    )
+  end
+
+  desc "仅同步 App Store 元数据与截图（不重新上传安装包）"
+  lane :metadata do
+    api_key = load_asc_key
+    deliver(
+      api_key: api_key,
+      platform: "osx",
+      app_version: "1.0.0",
+      skip_binary_upload: true,
+      skip_metadata: false,
+      skip_screenshots: false,
+      overwrite_screenshots: true,
+      submit_for_review: false,
+      force: true
+    )
+  end
+
+  desc "同步元数据、截图并提交 Mac App Store 审核（绑定已上传的 1.0.0 Build）"
+  lane :submit_existing do
+    api_key = load_asc_key
+    deliver(
+      api_key: api_key,
+      platform: "osx",
+      app_version: "1.0.0",
+      build_number: "1.0.0",
+      skip_binary_upload: true,
+      skip_metadata: false,
+      skip_screenshots: false,
+      overwrite_screenshots: true,
+      submit_for_review: true,
+      automatic_release: true,
+      force: true
+    )
+  end
+
+  desc "全自动归档构建、导出 pkg 并上传提交 Mac App Store"
+  lane :release do
+    api_key = load_asc_key
+    sh("cd .. && xcodegen generate --spec project.yml")
+    build_mac_app(
+      project: "THLNTFS.xcodeproj",
+      scheme: "THLNTFS",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "dist/mas",
+      output_name: "THLNTFS"
+    )
+    deliver(
+      api_key: api_key,
+      platform: "osx",
+      pkg: "dist/mas/THLNTFS.pkg",
+      app_version: "1.0.0",
+      overwrite_screenshots: true,
+      submit_for_review: true,
+      automatic_release: true,
+      force: true
+    )
+  end
+end

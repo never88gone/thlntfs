@@ -1,0 +1,1 @@
+Read and write NTFS drives natively inside macOS App Sandbox with Apple FSKit and a pure Rust engine — zero KEXTs, and SIP stays intact.

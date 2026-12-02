@@ -1,0 +1,1 @@
+原生 Apple FSKit 与纯 Rust 引擎驱动，100% 启用 App Sandbox 沙箱、无需关闭 SIP，在 Mac 上安全高速读写 NTFS 外置硬盘与 U 盘。
