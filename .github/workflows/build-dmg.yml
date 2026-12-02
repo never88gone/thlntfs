@@ -73,7 +73,7 @@ jobs:
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: THLNTFS-v2.0.0-macOS
+          name: THLNTFS-v1.0.0-macOS
           path: |
             dist/THLNTFS.dmg
             dist/THLNTFS.dmg.sha256
