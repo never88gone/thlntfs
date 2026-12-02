@@ -253,32 +253,24 @@
 "about_version_desc_format" = "版本 %@ · Apple Silicon 架构原生引擎";
 "about_sip_desc" = "100% 开启 SIP (System Integrity Protection) · 零 KEXT 内核扩展";
 "third_party_group_title" = "开源组件与第三方库";
-"third_party_group_subtitle" = "THLNTFS 基于以下卓越的开源项目构建，以独立进程或隔离沙箱形式运行，严格遵循各自开源许可证：";
+"third_party_group_subtitle" = "THLNTFS 2.0 引擎基于以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件构建，完全符合 App Store 与沙箱规范：";
 "view_license_file" = "查看第三方许可证声明文件";
 
-/* 软件更新与版本检查 */
-"update_group_title" = "软件更新";
-"update_auto_check_title" = "自动检查 GitHub 新版本";
-"update_auto_check_sub" = "启动时后台静默查询 GitHub Releases 并在有新版时提醒";
-"update_btn_check" = "检查更新";
-"update_btn_checking" = "正在检查…";
-"update_btn_upgrade" = "查看更新";
-"update_btn_later" = "稍后提醒";
-"update_btn_skip_version" = "跳过此版本";
-"update_btn_view_github" = "在 GitHub 查看";
-"update_btn_download_dmg" = "下载最新版 DMG";
-"update_btn_go_download" = "前往下载页面";
-"update_status_up_to_date" = "当前已是最新版本 (v%@)";
-"update_status_available" = "发现新版本 v%@，点击即可前往升级";
-"update_status_failed" = "检查更新失败：%@";
-"update_banner_title" = "发现新版本 v%@";
-"update_banner_subtitle" = "当前版本 v%@，建议升级以获得最新修复";
-"update_sheet_title" = "发现 THLNTFS 新版本";
-"update_sheet_versions" = "最新版本 v%@（当前版本 v%@）";
-"update_release_notes_title" = "更新日志 (Release Notes)";
-"update_release_notes_empty" = "本次版本未附带详细文本说明，请点击前往 GitHub 或直接下载新版 DMG 体验。";
-"notify_update_title" = "THLNTFS 有可用更新";
-"notify_update_body" = "新版本 v%@ 已发布，打开 THLNTFS 即可下载升级。";
+/* FSKit 系统扩展引导与状态 */
+"fskit_setup_title" = "启用 THLNTFS 文件系统扩展";
+"fskit_setup_subtitle" = "macOS 需要您在系统设置中允许 THLNTFSFileSystem 扩展，才能以纯沙箱读写模式接入 NTFS 卷。";
+"fskit_setup_guide" = "请点击下方按钮前往“系统设置 -> 通用 -> 登录项与扩展”，找到并启用“THLNTFSFileSystem”。启用后 macOS 将以原生沙箱机制挂载 NTFS 磁盘。";
+"fskit_open_settings" = "打开系统扩展设置";
+"fskit_open_settings_btn" = "前往系统设置开启";
+"fskit_refresh_status" = "重新检测扩展状态";
+"fskit_group_title" = "FSKit 系统扩展与 App Sandbox 状态";
+"fskit_module_name" = "THLNTFSFileSystem (FSKit Module)";
+"fskit_sandbox_badge" = "已全面启用 App Sandbox 与 Hardened Runtime，零内核扩展 / 零 Root 助手";
+"fskit_state_checking" = "正在检测系统扩展注册状态…";
+"fskit_state_enabled" = "已启用 — 系统将使用 THLNTFS 沙箱引擎读写 NTFS 磁盘";
+"fskit_state_disabled" = "尚未开启 — 请在系统设置中勾选允许此扩展";
+"fskit_state_not_installed" = "未注册 — 请确保应用已放入“应用程序”文件夹且经系统扫描";
+"open_in_finder" = "在访达中打开";
 
 /* 偏好设置 - 常规选项卡 */
 "system_integration_group" = "系统集成与开机启动";

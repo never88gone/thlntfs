@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import HelperShared
 
 /// 状态指示小圆点
 struct PopoverStatusDot: View {
@@ -22,13 +21,13 @@ struct PopoverStatusDot: View {
 /// 菜单栏卡片顶部 Header，提供应用状态、状态指示点及一键开启主窗口入口
 public struct PopoverHeaderView: View {
     @ObservedObject public var appState: AppState
-    @ObservedObject public var driveScanner: DriveScanner
+    @ObservedObject public var driveScanner: NTFSDriveScanner
     @ObservedObject public var settings: Settings
     public let onOpenMainWindow: () -> Void
 
     public init(
         appState: AppState,
-        driveScanner: DriveScanner,
+        driveScanner: NTFSDriveScanner,
         settings: Settings,
         onOpenMainWindow: @escaping () -> Void
     ) {

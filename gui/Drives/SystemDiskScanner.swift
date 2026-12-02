@@ -1,5 +1,4 @@
 import Foundation
-import HelperShared
 
 /// 负责探测宿主 macOS 真实外置物理磁盘与内置核心磁盘的扫描器
 @MainActor
@@ -27,7 +26,7 @@ public final class SystemDiskScanner: ObservableObject {
     /// 安全卸载外置磁盘卷 (严格限制在合法设备上，禁止操作系统关键卷)
     public func unmount(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal else { return false }
-        guard validateDevice(partition.bsdName) else { return false }
+        guard AppConstants.validateDevice(partition.bsdName) else { return false }
 
         return await Task.detached(priority: .userInitiated) {
             let p = Process()
@@ -49,7 +48,7 @@ public final class SystemDiskScanner: ObservableObject {
     /// 安全挂载外置磁盘卷
     public func mount(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal else { return false }
-        guard validateDevice(partition.bsdName) else { return false }
+        guard AppConstants.validateDevice(partition.bsdName) else { return false }
 
         return await Task.detached(priority: .userInitiated) {
             let p = Process()
@@ -119,7 +118,7 @@ public final class SystemDiskScanner: ObservableObject {
             let partitions = disk["Partitions"] as? [[String: Any]] ?? []
             for part in partitions {
                 guard let ident = part["DeviceIdentifier"] as? String else { continue }
-                if validateDevice(ident) {
+                if AppConstants.validateDevice(ident) {
                     identifiers.append(ident)
                 }
             }
@@ -129,7 +128,7 @@ public final class SystemDiskScanner: ObservableObject {
                 guard let ident = vol["DeviceIdentifier"] as? String else { continue }
                 let mp = vol["MountPoint"] as? String ?? ""
                 if mp.contains("CoreSimulator") { continue }
-                if validateDevice(ident) {
+                if AppConstants.validateDevice(ident) {
                     identifiers.append(ident)
                 }
             }
@@ -139,7 +138,7 @@ public final class SystemDiskScanner: ObservableObject {
 
     /// 探测特定分区的详细硬件与文件系统属性
     private nonisolated static func probePartition(identifier: String, isInternal: Bool) -> DiskPartition? {
-        guard validateDevice(identifier) else { return nil }
+        guard AppConstants.validateDevice(identifier) else { return nil }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")

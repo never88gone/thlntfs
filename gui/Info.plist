@@ -7,32 +7,29 @@
 	<key>CFBundleDisplayName</key>
 	<string>THLNTFS</string>
 	<key>CFBundleExecutable</key>
-	<string>thlntfs-gui</string>
+	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.never88gone.thlntfs</string>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>zh-Hans</string>
 		<string>en</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>THLNTFS</string>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>2.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0</string>
+	<string>2.0.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>15.4</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>SMPrivilegedExecutables</key>
-	<dict>
-		<key>com.never88gone.thlntfs.helper</key>
-		<string>identifier "com.never88gone.thlntfs.helper"</string>
-	</dict>
 </dict>
 </plist>

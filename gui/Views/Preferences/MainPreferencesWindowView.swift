@@ -3,23 +3,14 @@ import SwiftUI
 /// 独立的全局偏好设置窗口，提供 4 个专业配置选项卡
 public struct MainPreferencesWindowView: View {
     @ObservedObject public var settings: Settings
-    @ObservedObject public var helperInstaller: HelperInstaller
-    @ObservedObject public var helperUninstaller: HelperUninstaller
-    @ObservedObject public var diagnoseRunner: DiagnoseRunner
-    @ObservedObject public var updateChecker: UpdateChecker
+    @ObservedObject public var extensionManager: FSKitExtensionManager
 
     public init(
         settings: Settings,
-        helperInstaller: HelperInstaller,
-        helperUninstaller: HelperUninstaller,
-        diagnoseRunner: DiagnoseRunner = DiagnoseRunner(),
-        updateChecker: UpdateChecker = UpdateChecker()
+        extensionManager: FSKitExtensionManager
     ) {
         self.settings = settings
-        self.helperInstaller = helperInstaller
-        self.helperUninstaller = helperUninstaller
-        self.diagnoseRunner = diagnoseRunner
-        self.updateChecker = updateChecker
+        self.extensionManager = extensionManager
     }
 
     public var body: some View {
@@ -34,17 +25,19 @@ public struct MainPreferencesWindowView: View {
                     Label(L10n.driverPerformance(isChinese: settings.isChinese), systemImage: "bolt.fill")
                 }
 
-            SecurityIsolationTab(
-                helperInstaller: helperInstaller,
-                helperUninstaller: helperUninstaller
+            ExtensionStatusTab(
+                extensionManager: extensionManager,
+                settings: settings
             )
             .tabItem {
-                Label(L10n.securityIsolation(isChinese: settings.isChinese), systemImage: "lock.shield.fill")
+                Label(
+                    settings.isChinese ? "FSKit 系统扩展" : "FSKit Extension",
+                    systemImage: "puzzlepiece.extension.fill"
+                )
             }
 
             DiagnosticsAboutTab(
-                diagnoseRunner: diagnoseRunner,
-                updateChecker: updateChecker,
+                extensionManager: extensionManager,
                 settings: settings
             )
             .tabItem {

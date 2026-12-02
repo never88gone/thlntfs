@@ -1,0 +1,169 @@
+import XCTest
+@testable import THLNTFS
+
+final class AppConstantsTests: XCTestCase {
+    func testBundleIdentifiers() {
+        XCTAssertEqual(AppConstants.mainAppBundleId, "com.never88gone.thlntfs")
+        XCTAssertEqual(AppConstants.extensionBundleId, "com.never88gone.thlntfs.filesystem")
+    }
+
+    func testValidateDeviceAcceptsValidBSDNames() {
+        XCTAssertTrue(AppConstants.validateDevice("disk4s1"))
+        XCTAssertTrue(AppConstants.validateDevice("disk12s2"))
+        XCTAssertFalse(AppConstants.validateDevice("disk0"))
+        XCTAssertFalse(AppConstants.validateDevice("disk12"))
+        XCTAssertFalse(AppConstants.validateDevice("disk4;rm -rf /"))
+        XCTAssertFalse(AppConstants.validateDevice("../disk4"))
+        XCTAssertFalse(AppConstants.validateDevice("sda1"))
+    }
+}
+
+final class SettingsAndL10nTests: XCTestCase {
+    @MainActor
+    func testSettingsPersistenceIsolatedDefaults() throws {
+        let suiteName = "com.never88gone.thlntfs.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = Settings(defaults: defaults)
+        XCTAssertEqual(settings.autoMountNewDrives, true)
+        XCTAssertEqual(settings.notificationsEnabled, true)
+        XCTAssertEqual(settings.openFinderOnMount, true)
+
+        settings.openFinderOnMount = false
+        let reloaded = Settings(defaults: defaults)
+        XCTAssertEqual(reloaded.openFinderOnMount, false)
+    }
+
+    func testLocalizationKeysPresent() {
+        XCTAssertFalse(L10n.tr("fskit_setup_title", isChinese: true).isEmpty)
+        XCTAssertFalse(L10n.tr("fskit_setup_title", isChinese: false).isEmpty)
+    }
+}
+
+private final class MemoryBlockDevice {
+    var buffer: [UInt8]
+
+    init(sizeBytes: Int) {
+        self.buffer = [UInt8](repeating: 0, count: sizeBytes)
+    }
+}
+
+private let memRead: thlntfs_read_fn = { ctx, offset, dst, len in
+    guard let ctx, let dst else { return -1 }
+    let dev = Unmanaged<MemoryBlockDevice>.fromOpaque(ctx).takeUnretainedValue()
+    let start = Int(offset)
+    let end = start + len
+    guard start >= 0, end <= dev.buffer.count else { return -1 }
+    dev.buffer.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        memcpy(dst, base.advanced(by: start), len)
+    }
+    return 0
+}
+
+private let memWrite: thlntfs_write_fn = { ctx, offset, src, len in
+    guard let ctx, let src else { return -1 }
+    let dev = Unmanaged<MemoryBlockDevice>.fromOpaque(ctx).takeUnretainedValue()
+    let start = Int(offset)
+    let end = start + len
+    guard start >= 0, end <= dev.buffer.count else { return -1 }
+    dev.buffer.withUnsafeMutableBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        memcpy(base.advanced(by: start), src, len)
+    }
+    return 0
+}
+
+private let memFlush: thlntfs_flush_fn = { _ in 0 }
+
+final class RustEngineABITests: XCTestCase {
+    func testMkfsProbeMountReadWriteSyncAndFsck() throws {
+        let size = 16 * 1024 * 1024
+        let memDev = MemoryBlockDevice(sizeBytes: size)
+        let unmanaged = Unmanaged.passUnretained(memDev)
+
+        var cfg = thlntfs_blockdev_cfg_t(
+            read: memRead,
+            write: memWrite,
+            flush: memFlush,
+            ctx: unmanaged.toOpaque(),
+            size_bytes: UInt64(size),
+            block_size: 4096
+        )
+
+        // 1. Format in-memory volume as NTFS
+        let mkfsRc = "THLNTFSTEST".withCString { labelPtr in
+            thlntfs_mkfs(&cfg, 4096, labelPtr)
+        }
+        XCTAssertEqual(mkfsRc, 0, "mkfs failed: \(String(cString: thlntfs_last_error()))")
+
+        // 2. Probe formatted NTFS volume
+        var probeInfo = thlntfs_probe_info_t()
+        XCTAssertEqual(thlntfs_probe(&cfg, &probeInfo), 0)
+        XCTAssertEqual(probeInfo.cluster_size, 4096)
+        let probeLabel = withUnsafeBytes(of: probeInfo.volume_name) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        XCTAssertEqual(probeLabel, "THLNTFSTEST")
+
+        // 3. Mount read-write
+        guard let vol = thlntfs_volume_mount(&cfg, false, true) else {
+            XCTFail("mount failed: \(String(cString: thlntfs_last_error()))")
+            return
+        }
+        defer { thlntfs_volume_unmount(vol) }
+        XCTAssertFalse(thlntfs_volume_is_readonly(vol))
+
+        // 4. Create file and write payload
+        var createdAttr = thlntfs_attr_t()
+        let createRc = "/".withCString { parentPtr in
+            "hello.txt".withCString { namePtr in
+                thlntfs_create_item(vol, parentPtr, namePtr, false, &createdAttr)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(createRc, 0)
+
+        let payload = Array("Hello THLNTFS 2.0 FSKit + Rust!".utf8)
+        let written = payload.withUnsafeBytes { raw in
+            "/hello.txt".withCString { pathPtr in
+                thlntfs_pwrite_path(
+                    vol,
+                    pathPtr,
+                    0,
+                    raw.bindMemory(to: UInt8.self).baseAddress,
+                    UInt64(payload.count)
+                )
+            }
+        }
+        XCTAssertEqual(written, Int64(payload.count))
+        XCTAssertEqual(thlntfs_volume_sync(vol), 0)
+
+        // 5. Lookup and read back
+        var dirent = thlntfs_dirent_t()
+        var statAttr = thlntfs_attr_t()
+        let lookupRc = "hello.txt".withCString { namePtr in
+            thlntfs_lookup_in_dir(vol, THLNTFS_ROOT_RECORD, namePtr, &dirent, &statAttr)
+        }
+        XCTAssertEqual(lookupRc, 0)
+        XCTAssertEqual(statAttr.size, UInt64(payload.count))
+
+        var readBuf = [UInt8](repeating: 0, count: payload.count)
+        let readLen = readBuf.withUnsafeMutableBytes { raw in
+            thlntfs_read_record(
+                vol,
+                statAttr.record_number,
+                0,
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                UInt64(payload.count)
+            )
+        }
+        XCTAssertEqual(readLen, Int64(payload.count))
+        XCTAssertEqual(readBuf, payload)
+
+        // 6. Verify volume via fsck
+        var dirtyCleared: UInt8 = 0
+        XCTAssertEqual(thlntfs_fsck(&cfg, true, &dirtyCleared), 0)
+    }
+}

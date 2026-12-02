@@ -1,22 +1,12 @@
-# Third-Party Notices & Licenses
+# Third-Party Notices & Licenses (v2.0)
 
-THLNTFS utilizes several third-party open-source components. Each retains its own upstream license as listed below. These components run as independent sub-processes or guest kernel images in accordance with open-source aggregation requirements.
+THLNTFS v2.0 utilizes permissive open-source components that run natively in user space within App Sandbox, fully compliant with Mac App Store distribution terms.
 
 | Component | License | Source | Usage |
 |---|---|---|---|
-| [anylinuxfs](https://github.com/nohajc/anylinuxfs) | GPL-3.0 | `github.com/nohajc/anylinuxfs` | Git submodule at `vendor/src/anylinuxfs`, built from source into `vendor/bin/anylinuxfs`, executed as a separate host-side process. |
-| Linux kernel (via libkrunfw) | GPL-2.0 | `github.com/nohajc/libkrunfw` | Prebuilt guest kernel image and modules in `vendor/kernel/`. Runs as the boot kernel inside the guest microVM. |
-| [libkrun](https://github.com/containers/libkrun) | Apache-2.0 | `github.com/containers/libkrun` | Dependency of `anylinuxfs`, providing the hypervisor runtime. |
-| [vmnet-helper](https://github.com/nirs/vmnet-helper) | Apache-2.0 | `github.com/nirs/vmnet-helper` | Prebuilt helper to bring up host-only vmnet bridge. |
-| [gvproxy](https://github.com/containers/gvisor-tap-vsock) | Apache-2.0 | `github.com/containers/gvisor-tap-vsock` | Built from source into `vendor/bin/gvproxy`, executed as a host-side process for guest network proxying. |
-| Alpine Linux rootfs base | Mixed | Docker Hub `library/alpine` | Verified minimal container environment for guest userland tools. |
+| [rust-fs-ntfs](https://github.com/antimatter-studios/rust-fs-ntfs) | Apache-2.0 OR MIT | `crates.io/crates/rust-fs-ntfs` | Pure-Rust user-space NTFS read/write engine statically compiled into `libthlntfs_ntfs.a`. |
+| [rust-fs-core](https://github.com/antimatter-studios/rust-fs-core) | Apache-2.0 OR MIT | `crates.io/crates/rust-fs-core` | Block-device & LRU caching substrate for callback-backed I/O. |
+| [libc](https://github.com/rust-lang/libc) | MIT OR Apache-2.0 | `crates.io/crates/libc` | Rust raw FFI bindings to platform C types. |
+| [log](https://github.com/rust-lang/log) | MIT OR Apache-2.0 | `crates.io/crates/log` | Lightweight Rust logging facade. |
 
-
-## Architecture & Isolation
-
-- `anylinuxfs`, `gvproxy`, and `vmnet-helper` are separate executables invoked by
-  THLNTFS via process execution — no shared address space, no
-  static or dynamic linking against THLNTFS's own proprietary binaries.
-- The Linux kernel and guest tools run inside an isolated libkrun microVM — an entirely
-  separate virtual machine context from the macOS host process.
-
+All third-party libraries above are dual-licensed under Apache-2.0 or MIT, with zero GPL dependencies.

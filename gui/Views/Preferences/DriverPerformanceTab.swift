@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 偏好设置 - 驱动引擎与 I/O 吞吐调优选项卡
+/// 偏好设置 - 驱动引擎与 I/O 缓存参数选项卡（2.0 FSKit + rust-fs-ntfs 架构）。
 public struct DriverPerformanceTab: View {
     @ObservedObject public var settings: Settings
-    @State private var selectedDriver: String = "ntfs-3g"
-    @State private var bufferSizeIndex: Int = 2
-    @State private var asyncWriteEnabled: Bool = true
+    @State private var selectedProfile: String = "fskit-rust"
+    @State private var cacheSizeIndex: Int = 1
+    @State private var syncOnUnmountEnabled: Bool = true
     @Environment(\.locale) private var locale
 
     private var isChinese: Bool {
@@ -19,27 +19,35 @@ public struct DriverPerformanceTab: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // 核心驱动引擎
-                settingGroup(title: L10n.tr("driver_engine_group", isChinese: isChinese), icon: "cpu") {
+                settingGroup(
+                    title: isChinese ? "核心文件系统引擎" : "Core Filesystem Engine",
+                    icon: "cpu"
+                ) {
                     VStack(spacing: 8) {
                         driverOptionCard(
-                            id: "ntfs-3g",
-                            name: L10n.tr("driver_fuse_name", isChinese: isChinese),
-                            desc: L10n.tr("driver_fuse_desc", isChinese: isChinese),
-                            badge: L10n.tr("driver_fuse_badge", isChinese: isChinese)
+                            id: "fskit-rust",
+                            name: isChinese ? "FSKit + rust-fs-ntfs (纯 Rust 引擎)" : "FSKit + rust-fs-ntfs (Pure Rust Engine)",
+                            desc: isChinese
+                                ? "基于 Apple 原生用户态文件系统框架运行，内存安全且支持 B-Tree 索引与实时日志回放。"
+                                : "Runs inside Apple's native user-space FSKit sandbox with memory-safe B-Tree and journal support.",
+                            badge: isChinese ? "默认推荐" : "Recommended"
                         )
 
                         driverOptionCard(
-                            id: "ntfs3",
-                            name: L10n.tr("driver_ntfs3_name", isChinese: isChinese),
-                            desc: L10n.tr("driver_ntfs3_desc", isChinese: isChinese),
-                            badge: L10n.tr("driver_ntfs3_badge", isChinese: isChinese)
+                            id: "readonly-safe",
+                            name: isChinese ? "安全只读保护策略" : "Safe Read-Only Fallback",
+                            desc: isChinese
+                                ? "检测到 Windows 快速启动休眠或脏位标志时，保留安全只读访问以避免破坏源卷。"
+                                : "Preserves read-only protection when Windows Fast Startup hibernation or dirty flags are detected.",
+                            badge: isChinese ? "数据保护" : "Safe Guard"
                         )
                     }
                 }
 
-                // I/O 缓冲区与并发调优
-                settingGroup(title: L10n.tr("nfs_buffer_tuning_group", isChinese: isChinese), icon: "speedometer") {
+                settingGroup(
+                    title: isChinese ? "块缓存与刷新策略" : "Block Cache & Sync Strategy",
+                    icon: "speedometer"
+                ) {
                     VStack(spacing: 10) {
                         HStack {
                             ZStack {
@@ -52,20 +60,19 @@ public struct DriverPerformanceTab: View {
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.tr("io_chunk_size", isChinese: isChinese))
+                                Text(isChinese ? "LRU 块缓存容量" : "LRU Block Cache Capacity")
                                     .font(.system(size: 12.5, weight: .medium))
-                                Text(L10n.tr("io_chunk_desc", isChinese: isChinese))
+                                Text(isChinese ? "控制用户态块读取与元数据 MFT 缓存占用上限" : "Controls upper bound for user-space block and MFT metadata cache")
                                     .font(.system(size: 10.5))
                                     .foregroundColor(.secondary)
                             }
 
                             Spacer()
 
-                            Picker("", selection: $bufferSizeIndex) {
-                                Text(L10n.tr("chunk_64k", isChinese: isChinese)).tag(0)
-                                Text(L10n.tr("chunk_128k", isChinese: isChinese)).tag(1)
-                                Text(L10n.tr("chunk_256k", isChinese: isChinese)).tag(2)
-                                Text(L10n.tr("chunk_512k", isChinese: isChinese)).tag(3)
+                            Picker("", selection: $cacheSizeIndex) {
+                                Text("8 MB (轻量)").tag(0)
+                                Text("16 MB (均衡)").tag(1)
+                                Text("32 MB (高性能)").tag(2)
                             }
                             .pickerStyle(.menu)
                             .frame(width: 170)
@@ -85,16 +92,16 @@ public struct DriverPerformanceTab: View {
                             }
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.tr("async_flush", isChinese: isChinese))
+                                Text(isChinese ? "卸载前强制全量落盘" : "Flush Writes Before Unmount")
                                     .font(.system(size: 12.5, weight: .medium))
-                                Text(L10n.tr("async_flush_desc", isChinese: isChinese))
+                                Text(isChinese ? "在 FSKit deactivateVolume 期间强制刷新所有脏块，保障拔盘数据完整" : "Flushes all pending metadata and file blocks during FSKit deactivateVolume")
                                     .font(.system(size: 10.5))
                                     .foregroundColor(.secondary)
                             }
 
                             Spacer()
 
-                            Toggle("", isOn: $asyncWriteEnabled)
+                            Toggle("", isOn: $syncOnUnmountEnabled)
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                         }
@@ -128,11 +135,11 @@ public struct DriverPerformanceTab: View {
     }
 
     private func driverOptionCard(id: String, name: String, desc: String, badge: String) -> some View {
-        Button(action: { selectedDriver = id }) {
+        Button(action: { selectedProfile = id }) {
             HStack(spacing: 12) {
-                Image(systemName: selectedDriver == id ? "largecircle.fill.circle" : "circle")
+                Image(systemName: selectedProfile == id ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 16))
-                    .foregroundColor(selectedDriver == id ? Color.ntfsBlue : .secondary)
+                    .foregroundColor(selectedProfile == id ? Color.ntfsBlue : .secondary)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -144,8 +151,8 @@ public struct DriverPerformanceTab: View {
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(selectedDriver == id ? Color.ntfsBlue.opacity(0.15) : Color.ntfsBadgeBackground)
-                            .foregroundColor(selectedDriver == id ? Color.ntfsBlue : .secondary)
+                            .background(selectedProfile == id ? Color.ntfsBlue.opacity(0.15) : Color.ntfsBadgeBackground)
+                            .foregroundColor(selectedProfile == id ? Color.ntfsBlue : .secondary)
                             .clipShape(Capsule())
                     }
 
@@ -161,7 +168,7 @@ public struct DriverPerformanceTab: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(selectedDriver == id ? Color.ntfsBlue.opacity(0.4) : Color.clear, lineWidth: 1)
+                    .stroke(selectedProfile == id ? Color.ntfsBlue.opacity(0.4) : Color.clear, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)

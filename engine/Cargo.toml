@@ -1,0 +1,15 @@
+[package]
+name = "thlntfs-ntfs-engine"
+version = "2.0.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+description = "User-space NTFS read/write static library for THLNTFS 2.0 FSKit extension"
+
+[lib]
+name = "thlntfs_ntfs"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+rust-fs-ntfs = "0.10.2"
+rust-fs-core = "0.3.17"
+libc = "0.2"

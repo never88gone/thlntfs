@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import HelperShared
 
 public enum SingleInstanceGuardError: Error, Equatable, LocalizedError {
     case alreadyRunning
@@ -80,7 +79,7 @@ public final class SingleInstanceGuard {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         return base
-            .appendingPathComponent(AppIdentifiers.mainAppBundleId, isDirectory: true)
+            .appendingPathComponent(AppConstants.mainAppBundleId, isDirectory: true)
             .appendingPathComponent("gui-instance.lock", isDirectory: false)
     }
 

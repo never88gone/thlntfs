@@ -4,7 +4,7 @@ import SwiftUI
 public struct SidebarView: View {
     @Binding public var selectedPartitionId: String?
     public var partitions: [DiskPartition]
-    public var isHelperInstalled: Bool
+    public var isExtensionEnabled: Bool
     public var onRefresh: () -> Void
 
     @State private var searchText: String = ""
@@ -12,12 +12,12 @@ public struct SidebarView: View {
     public init(
         selectedPartitionId: Binding<String?>,
         partitions: [DiskPartition],
-        isHelperInstalled: Bool = true,
+        isExtensionEnabled: Bool = true,
         onRefresh: @escaping () -> Void = {}
     ) {
         self._selectedPartitionId = selectedPartitionId
         self.partitions = partitions
-        self.isHelperInstalled = isHelperInstalled
+        self.isExtensionEnabled = isExtensionEnabled
         self.onRefresh = onRefresh
     }
 
@@ -103,10 +103,10 @@ public struct SidebarView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(isHelperInstalled ? Color.ntfsGreen : Color.ntfsRed)
+                        .fill(isExtensionEnabled ? Color.ntfsGreen : Color.ntfsOrange)
                         .frame(width: 8, height: 8)
-                        .shadow(color: (isHelperInstalled ? Color.ntfsGreen : Color.ntfsRed).opacity(0.4), radius: 2, x: 0, y: 1)
-                    Text(isHelperInstalled ? L10n.tr("helper_service_ready", isChinese: isChinese) : L10n.tr("helper_service_not_ready", isChinese: isChinese))
+                        .shadow(color: (isExtensionEnabled ? Color.ntfsGreen : Color.ntfsOrange).opacity(0.4), radius: 2, x: 0, y: 1)
+                    Text(isExtensionEnabled ? (isChinese ? "FSKit 扩展已启用" : "FSKit Extension Ready") : (isChinese ? "待在系统设置启用扩展" : "Extension Setup Needed"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
                 }

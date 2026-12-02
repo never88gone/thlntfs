@@ -1,31 +1,30 @@
 import SwiftUI
 import AppKit
-import HelperShared
 
 /// 菜单栏卡片底部工具栏
 public struct PopoverFooterView: View {
-    @ObservedObject public var diagnoseRunner: DiagnoseRunner
+    @ObservedObject public var extensionManager: FSKitExtensionManager
     @ObservedObject public var settings: Settings
     public let onOpenSettings: () -> Void
     public let onOpenMainWindow: () -> Void
+    public let onRefresh: () -> Void
     public let onQuit: () -> Void
-    @Binding public var diagnosePresentationVisible: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
-        diagnoseRunner: DiagnoseRunner,
+        extensionManager: FSKitExtensionManager,
         settings: Settings,
-        diagnosePresentationVisible: Binding<Bool>,
         onOpenSettings: @escaping () -> Void,
         onOpenMainWindow: @escaping () -> Void,
+        onRefresh: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
-        self.diagnoseRunner = diagnoseRunner
+        self.extensionManager = extensionManager
         self.settings = settings
-        self._diagnosePresentationVisible = diagnosePresentationVisible
         self.onOpenSettings = onOpenSettings
         self.onOpenMainWindow = onOpenMainWindow
+        self.onRefresh = onRefresh
         self.onQuit = onQuit
     }
 
@@ -46,31 +45,18 @@ public struct PopoverFooterView: View {
             .help(TooltipCopy.text(for: .settings))
 
             Button {
-                let mode = DiagnoseActionMode.resolve(
-                    commandPressed: NSEvent.modifierFlags.contains(.command)
-                )
-                diagnosePresentationVisible = true
-                Task {
-                    switch mode {
-                    case .summary:
-                        await diagnoseRunner.run()
-                    case .developerJSONExport:
-                        if let document = await diagnoseRunner.runForDeveloperExport() {
-                            DeveloperDiagnoseSavePanel.present(document: document)
-                        }
-                    }
-                }
+                onRefresh()
+                Task { await extensionManager.refreshStatus() }
             } label: {
                 HStack(spacing: 5) {
-                    DiagnoseGlyph()
-                    Text(L10n.tr("diagnose", isChinese: settings.isChinese))
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(settings.isChinese ? "刷新状态" : "Refresh")
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
             }
             .buttonStyle(.glassFooter(colorScheme: colorScheme))
-            .disabled(diagnoseRunner.isRunning)
-            .help(TooltipCopy.text(for: .diagnose))
 
             Button(action: onQuit) {
                 Text(L10n.tr("quit", isChinese: settings.isChinese)).frame(height: 28)

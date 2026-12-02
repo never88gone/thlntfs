@@ -1,6 +1,5 @@
 import Foundation
 import ServiceManagement
-import HelperShared
 
 public enum LaunchAtLoginRegistrationStatus: Equatable, Sendable {
     case disabled
@@ -97,9 +96,6 @@ public final class Settings: ObservableObject {
     @Published public var openFinderOnMount: Bool {
         didSet { defaults.set(openFinderOnMount, forKey: Keys.openFinderOnMount) }
     }
-    @Published public var autoCheckForUpdates: Bool {
-        didSet { defaults.set(autoCheckForUpdates, forKey: Keys.autoCheckForUpdates) }
-    }
 
     @Published public private(set) var isUpdatingLaunchAtLogin = false
     @Published public private(set) var launchAtLoginMessage: String?
@@ -125,11 +121,10 @@ public final class Settings: ObservableObject {
         self.autoMountNewDrives = defaults.object(forKey: Keys.autoMountNewDrives) as? Bool ?? true
         self.notificationsEnabled = defaults.object(forKey: Keys.notificationsEnabled) as? Bool ?? true
         self.openFinderOnMount = defaults.object(forKey: Keys.openFinderOnMount) as? Bool ?? true
-        self.autoCheckForUpdates = defaults.object(forKey: Keys.autoCheckForUpdates) as? Bool ?? Defaults.autoCheckForUpdates
 
         var persistedLang = defaults.string(forKey: Keys.language)
         if persistedLang == nil && defaults == .standard && Bundle.main.bundleIdentifier == nil {
-            persistedLang = UserDefaults(suiteName: AppIdentifiers.mainAppBundleId)?.string(forKey: Keys.language)
+            persistedLang = UserDefaults(suiteName: AppConstants.mainAppBundleId)?.string(forKey: Keys.language)
         }
         if let raw = persistedLang, let lang = AppLanguage(rawValue: raw) {
             self.language = lang
@@ -307,15 +302,13 @@ public final class Settings: ObservableObject {
         public static let autoMountNewDrives = true
         public static let notificationsEnabled = true
         public static let openFinderOnMount = true
-        public static let autoCheckForUpdates = true
     }
 
     private enum Keys {
-        static let language = "\(AppIdentifiers.settingsKeyPrefix).language"
-        static let launchAtLogin = "\(AppIdentifiers.settingsKeyPrefix).launchAtLogin"
-        static let autoMountNewDrives = "\(AppIdentifiers.settingsKeyPrefix).autoMountNewDrives"
-        static let notificationsEnabled = "\(AppIdentifiers.settingsKeyPrefix).notificationsEnabled"
-        static let openFinderOnMount = "\(AppIdentifiers.settingsKeyPrefix).openFinderOnMount"
-        static let autoCheckForUpdates = "\(AppIdentifiers.settingsKeyPrefix).autoCheckForUpdates"
+        static let language = "\(AppConstants.settingsKeyPrefix).language"
+        static let launchAtLogin = "\(AppConstants.settingsKeyPrefix).launchAtLogin"
+        static let autoMountNewDrives = "\(AppConstants.settingsKeyPrefix).autoMountNewDrives"
+        static let notificationsEnabled = "\(AppConstants.settingsKeyPrefix).notificationsEnabled"
+        static let openFinderOnMount = "\(AppConstants.settingsKeyPrefix).openFinderOnMount"
     }
 }

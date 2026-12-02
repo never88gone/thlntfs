@@ -1,7 +1,3 @@
-# Build artifacts — never commit vendored kernels/rootfs
-vendor/kernel/
-vendor/rootfs/
-
 # Distribution artifacts
 *.dmg
 /dist/
@@ -11,23 +7,19 @@ vendor/rootfs/
 
 # Rust
 target/
+engine/target/
 Cargo.lock.bak
 
-# Go
-/build/build-gvproxy/bin/
-/build/.cache/
-
-# Swift
+# Xcode / Swift
 .build/
-*.xcodeproj/xcuserdata/
+*.xcodeproj/
 DerivedData/
 
 # Editors
 .vscode/
 .idea/
 
-# Local Dev & Testing (Do not commit to remote)
-tests/
+# Local Dev Scratch (Do not commit to remote)
 scripts/
 PRD/
 docs/audits/
@@ -41,6 +33,4 @@ __pycache__/
 env/
 venv/
 .pytest_cache/
-
-# graphify knowledge graph
 graphify-out/

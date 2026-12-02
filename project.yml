@@ -1,0 +1,115 @@
+name: THLNTFS
+options:
+  bundleIdPrefix: com.never88gone
+  deploymentTarget:
+    macOS: "15.4"
+  createIntermediateGroups: true
+  xcodeVersion: "16.0"
+settings:
+  base:
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "200"
+    SWIFT_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "15.4"
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_APP_SANDBOX: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  THLNTFS:
+    type: application
+    platform: macOS
+    sources:
+      - path: gui
+        excludes:
+          - Resources/AppIcon-source.png
+          - Resources/AppIcon.icns
+          - Resources/en.lproj
+          - Resources/zh-Hans.lproj
+          - Info.plist
+          - THLNTFS.entitlements
+      - path: shared
+      - path: gui/Resources/AppIcon.icns
+        buildPhase: resources
+      - path: gui/Resources/en.lproj
+        buildPhase: resources
+      - path: gui/Resources/zh-Hans.lproj
+        buildPhase: resources
+      - path: THIRD_PARTY_LICENSES.md
+        buildPhase: resources
+    dependencies:
+      - target: THLNTFSFileSystem
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.never88gone.thlntfs
+        INFOPLIST_FILE: gui/Info.plist
+        CODE_SIGN_ENTITLEMENTS: gui/THLNTFS.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        ENABLE_TESTABILITY: YES
+        COMBINE_HIDPI_IMAGES: YES
+
+  THLNTFSFileSystem:
+    type: extensionkit-extension
+    platform: macOS
+    sources:
+      - path: extension
+        excludes:
+          - Info.plist
+          - THLNTFSFileSystem.entitlements
+      - path: shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.never88gone.thlntfs.filesystem
+        INFOPLIST_FILE: extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: extension/THLNTFSFileSystem.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: extension/THLNTFSFileSystem-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/engine/include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/engine/target/release"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lthlntfs_ntfs"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  THLNTFSTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: tests
+    dependencies:
+      - target: THLNTFS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.never88gone.thlntfs.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/THLNTFS.app/Contents/MacOS/THLNTFS"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/engine/include"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/engine/target/release"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lthlntfs_ntfs"
+        SWIFT_OBJC_BRIDGING_HEADER: extension/THLNTFSFileSystem-Bridging-Header.h
+
+schemes:
+  THLNTFS:
+    build:
+      targets:
+        THLNTFS: all
+        THLNTFSFileSystem: all
+        THLNTFSTests: [test]
+    test:
+      targets:
+        - THLNTFSTests

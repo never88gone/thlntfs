@@ -1,5 +1,4 @@
 import Foundation
-import HelperShared
 
 /// 统一的多语言字符串加载器，从 Localizable.strings 资源文件动态读取中英文翻译
 public enum L10n {
@@ -22,7 +21,7 @@ public enum L10n {
     private static func resolveIsChinese(_ override: Bool?) -> Bool {
         if let override { return override }
         let defaults = UserDefaults.standard
-        let langKey = "\(AppIdentifiers.settingsKeyPrefix).language"
+        let langKey = "\(AppConstants.settingsKeyPrefix).language"
         if let raw = defaults.string(forKey: langKey) ?? defaults.string(forKey: "app_language") {
             if raw == "zh-Hans" || raw == "zh" { return true }
             if raw == "en" { return false }

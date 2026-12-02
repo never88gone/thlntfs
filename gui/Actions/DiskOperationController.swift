@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import HelperShared
 
 /// 负责处理高级磁盘维护操作（格式化、文件系统一致性修复、卷标修改与卷属性）的控制器
 @MainActor
@@ -12,11 +11,7 @@ public final class DiskOperationController: ObservableObject {
     @Published public var lastErrorMessage: String? = nil
     @Published public var isOperationSuccessful: Bool = false
 
-    private let helperClient: HelperClient
-
-    public init(helperClient: HelperClient = HelperClient()) {
-        self.helperClient = helperClient
-    }
+    public init() {}
 
     /// 执行文件系统验证与修复 (First Aid / ntfsfix)
     public func verifyAndRepair(partition: DiskPartition) async -> Bool {

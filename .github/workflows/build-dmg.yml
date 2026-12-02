@@ -1,4 +1,4 @@
-name: Build and Package DMG
+name: Build and Package THLNTFS v2.0
 
 on:
   push:
@@ -13,27 +13,52 @@ permissions:
 
 jobs:
   build-and-package:
-    name: Build THLNTFS DMG
+    name: Build THLNTFS v2.0 (FSKit + Rust)
     runs-on: macos-15
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Select Xcode (Swift 6+)
+      - name: Select Xcode (macOS 15.4+ SDK)
         run: |
-          if ! swift --version | grep -qE 'Apple Swift version (6\.|[7-9]\.|[1-9][0-9]+\.)'; then
-            latest_xcode=$(ls -d /Applications/Xcode_16*.app /Applications/Xcode_2*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
-            if [ -n "$latest_xcode" ] && [ -d "$latest_xcode" ]; then
-              sudo xcode-select -s "$latest_xcode"
-            fi
+          latest_xcode=$(ls -d /Applications/Xcode_16*.app /Applications/Xcode_2*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$latest_xcode" ] && [ -d "$latest_xcode" ]; then
+            sudo xcode-select -s "$latest_xcode"
           fi
           xcode-select -p
-          swift --version
+          xcodebuild -version
 
-      - name: Package App (.app)
+      - name: Install Rust & XcodeGen
         run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          "$HOME/.cargo/bin/rustup" target add aarch64-apple-darwin x86_64-apple-darwin
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Run Rust NTFS Engine Tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo test --manifest-path engine/Cargo.toml
+
+      - name: Build & Package App (.app)
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
           chmod +x build/*.sh
+          ./build/preflight.sh
           ./build/package-app.sh
+
+      - name: Run Swift & Integration Tests
+        run: |
+          xcodebuild test \
+            -project THLNTFS.xcodeproj \
+            -scheme THLNTFS \
+            -configuration Debug \
+            -derivedDataPath /tmp/thlntfs-test-dd \
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Create DMG (.dmg)
         run: |
@@ -48,7 +73,7 @@ jobs:
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: THLNTFS-v1.0.0-macOS
+          name: THLNTFS-v2.0.0-macOS
           path: |
             dist/THLNTFS.dmg
             dist/THLNTFS.dmg.sha256
@@ -63,14 +88,12 @@ jobs:
             dist/THLNTFS.dmg.sha256
           name: THLNTFS ${{ github.ref_name }}
           body: |
-            ## THLNTFS for Mac ${{ github.ref_name }}
-            
-            现代化高能级 NTFS 与 Linux 外置磁盘管理系统（Apple Silicon 原生，100% 保持 SIP 安全保护开启）。
-            
-            ### 📦 下载与安装
-            - 下载下方挂载镜像 `THLNTFS.dmg` 并拖入 `Applications` 应用程序文件夹；
-            - 首次启动时右键点击 `THLNTFS.app` 选择“打开”；
-            - 按照指引授权特权辅助工具即可即插即用。
+            ## THLNTFS v2.0 for Mac (${{ github.ref_name }})
+
+            基于 Apple 原生 **FSKit** 与纯 Rust **rust-fs-ntfs** 引擎打造，100% App Sandbox 沙箱化、零内核扩展、零特权守护进程。
+
+            ### 系统要求
+            - macOS 15.4 (Sequoia) 或更高版本（推荐 macOS 26/27）
           draft: false
           prerelease: false
         env:

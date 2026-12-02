@@ -1,159 +1,63 @@
 import SwiftUI
 import AppKit
-import HelperShared
 
-/// "Other available devices" section copy — the unmounted-drives list shown below the mounted
-/// list when one or more drives are already mounted.
-public enum OtherAvailableCopy {
-    public static let label = "Other available devices"
-}
-
-/// Pure gating decision for the "Other available devices" section, extracted from the view so the
-/// idle-vs-mounted behavior is testable without rendering an image.
-public enum OtherAvailableSection {
-    public static func shouldRender(isMounted: Bool) -> Bool { isMounted }
-    public static func rowsRender(availableCount: Int) -> Bool { availableCount > 0 }
-}
-
+/// 菜单栏弹出卡片主视图（2.0 纯沙箱 + FSKit 架构）。
 public struct PopoverContentView: View {
     @ObservedObject public var appState: AppState
-    @ObservedObject public var driveScanner: DriveScanner
-    @ObservedObject public var mountController: MountController
-    @ObservedObject public var throughputMonitor: ThroughputMonitor
-    @ObservedObject public var remountController: RemountController
-    @ObservedObject public var diagnoseRunner: DiagnoseRunner
-    @ObservedObject public var helperInstaller: HelperInstaller
-    @ObservedObject public var helperUninstaller: HelperUninstaller
-    @ObservedObject public var cliInstallChecker: CLIInstallChecker
-    @ObservedObject public var cliAutoStager: CLIAutoStager
+    @ObservedObject public var driveScanner: NTFSDriveScanner
+    @ObservedObject public var extensionManager: FSKitExtensionManager
     @ObservedObject public var settings: Settings
-    @ObservedObject public var updateChecker: UpdateChecker
-    @StateObject private var navigation: PopoverNavigation
     public let finderOpener: FinderOpener
-    public let helperClient: HelperClient
+    public let onOpenSettings: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var diagnosePresentation = DiagnosePanelPresentation()
-    @State private var securityPresentation = SecurityIndicatorsPresentation()
-    @State private var showFDAPrompt = false
 
+    @MainActor
     public init(
         appState: AppState,
-        driveScanner: DriveScanner,
-        mountController: MountController,
-        throughputMonitor: ThroughputMonitor,
-        remountController: RemountController,
-        diagnoseRunner: DiagnoseRunner,
-        helperInstaller: HelperInstaller,
-        helperUninstaller: HelperUninstaller,
-        cliInstallChecker: CLIInstallChecker,
-        cliAutoStager: CLIAutoStager,
+        driveScanner: NTFSDriveScanner,
+        extensionManager: FSKitExtensionManager,
         settings: Settings,
-        finderOpener: FinderOpener,
-        helperClient: HelperClient,
-        navigation: PopoverNavigation,
-        updateChecker: UpdateChecker = UpdateChecker()
+        finderOpener: FinderOpener? = nil,
+        onOpenSettings: @escaping () -> Void = {
+            NotificationCenter.default.post(name: .thlntfsOpenSettings, object: nil)
+        }
     ) {
         self.appState = appState
         self.driveScanner = driveScanner
-        self.mountController = mountController
-        self.throughputMonitor = throughputMonitor
-        self.remountController = remountController
-        self.diagnoseRunner = diagnoseRunner
-        self.helperInstaller = helperInstaller
-        self.helperUninstaller = helperUninstaller
-        self.cliInstallChecker = cliInstallChecker
-        self.cliAutoStager = cliAutoStager
+        self.extensionManager = extensionManager
         self.settings = settings
-        self.finderOpener = finderOpener
-        self.helperClient = helperClient
-        self.updateChecker = updateChecker
-        _navigation = StateObject(wrappedValue: navigation)
-    }
-
-    public init(
-        appState: AppState,
-        driveScanner: DriveScanner,
-        mountController: MountController,
-        throughputMonitor: ThroughputMonitor,
-        remountController: RemountController,
-        diagnoseRunner: DiagnoseRunner,
-        helperInstaller: HelperInstaller,
-        cliInstallChecker: CLIInstallChecker,
-        cliAutoStager: CLIAutoStager,
-        settings: Settings,
-        finderOpener: FinderOpener,
-        helperClient: HelperClient
-    ) {
-        self.init(
-            appState: appState,
-            driveScanner: driveScanner,
-            mountController: mountController,
-            throughputMonitor: throughputMonitor,
-            remountController: remountController,
-            diagnoseRunner: diagnoseRunner,
-            helperInstaller: helperInstaller,
-            helperUninstaller: HelperUninstaller(),
-            cliInstallChecker: cliInstallChecker,
-            cliAutoStager: cliAutoStager,
-            settings: settings,
-            finderOpener: finderOpener,
-            helperClient: helperClient,
-            navigation: PopoverNavigation()
-        )
+        self.finderOpener = finderOpener ?? FinderOpener()
+        self.onOpenSettings = onOpenSettings
     }
 
     public var body: some View {
         Group {
-            if navigation.page == .settings {
-                PreferencesView(
+            if shouldShowExtensionSetup {
+                FSKitSetupView(
+                    extensionManager: extensionManager,
                     settings: settings,
-                    installer: helperInstaller,
-                    uninstaller: helperUninstaller,
-                    onBack: navigation.showMain
-                )
-            } else if showFDAPrompt {
-                FDAPromptView(
-                    onOpenSettings: {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                            NSWorkspace.shared.open(url)
-                        }
-                        showFDAPrompt = false
-                        mountController.clearError()
-                    },
-                    onCancel: {
-                        showFDAPrompt = false
-                        mountController.clearError()
-                    }
-                )
-            } else if helperInstaller.state != .installed {
-                FirstRunView(
-                    installer: helperInstaller,
-                    diagnoseRunner: diagnoseRunner,
-                    onOpenSettings: navigation.showSettings,
-                    onQuit: quit
-                )
-            } else if !cliInstallChecker.isInstalled {
-                CLIMissingView(
-                    checker: cliInstallChecker,
-                    stager: cliAutoStager,
-                    onOpenSettings: navigation.showSettings,
+                    onOpenMainWindow: openMainWindow,
                     onQuit: quit
                 )
             } else {
                 mainContent
             }
         }
-        .onChange(of: mountController.errorMessage) { newValue in
-            if newValue == "FDA_REQUIRED" {
-                showFDAPrompt = true
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .thlntfsOpenSettings)) { _ in
-            navigation.showSettings()
-        }
         .task {
             await refreshAll()
+        }
+        .onChange(of: driveScanner.drives) { drives in
+            syncAppState(for: drives)
+        }
+    }
+
+    private var shouldShowExtensionSetup: Bool {
+        switch extensionManager.state {
+        case .disabled, .notInstalled, .error:
+            return true
+        case .checking, .enabled:
+            return false
         }
     }
 
@@ -166,122 +70,47 @@ public struct PopoverContentView: View {
                 onOpenMainWindow: openMainWindow
             )
 
-            UpdateBannerView(updateChecker: updateChecker, isChinese: settings.isChinese) {
-                openMainWindow()
-                updateChecker.presentUpdateDetails()
-            }
-
-            if let mounted = mountController.mountedDrive {
-                DirtyBannerView(appState: appState, remountController: remountController, drive: mounted)
-            }
+            extensionStatusBanner
 
             Divider()
 
-            if !mountController.mountedDrives.isEmpty {
-                ForEach(mountController.mountedDrives) { entry in
-                    DriveRow(
-                        drive: entry.drive,
-                        isMounted: true,
-                        isDirty: entry.isDirty,
-                        onUnmount: { Task { await mountController.unmount(driveID: entry.id) } },
-                        onMountAnyway: { remountController.requestRemount() }
-                    )
-                }
-            }
-
-            if mountController.mountedDrives.isEmpty && !driveScanner.drives.isEmpty {
-                HStack(spacing: 6) {
-                    Spacer()
-                    Button {
-                        Task { await refreshAll() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            RefreshGlyph()
-                            Text(L10n.tr("refresh", isChinese: settings.isChinese))
-                        }
-                    }
-                    .buttonStyle(.glassNeutral(colorScheme: colorScheme))
-                }
-                ForEach(driveScanner.drives) { drive in
-                    DriveRow(
-                        drive: drive,
-                        isMounted: false,
-                        onMount: { mountDrive(drive) }
-                    )
-                }
-            }
-
-            if OtherAvailableSection.shouldRender(isMounted: !mountController.mountedDrives.isEmpty) {
-                Divider()
-                HStack(spacing: 6) {
-                    Text(L10n.tr("other_available_devices", isChinese: settings.isChinese))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        Task { await refreshAll() }
-                    } label: {
-                        RefreshGlyph()
-                    }
-                    .buttonStyle(.glassIcon(colorScheme: colorScheme))
-                }
-                if OtherAvailableSection.rowsRender(availableCount: otherAvailableDrives.count) {
-                    ForEach(otherAvailableDrives) { drive in
-                        DriveRow(
-                            drive: drive,
-                            isMounted: false,
-                            onMount: { mountDrive(drive) }
-                        )
-                    }
-                }
-            }
-
-            if mountController.mountedDrives.isEmpty && driveScanner.drives.isEmpty {
+            if driveScanner.drives.isEmpty {
                 PopoverEmptyStateView(onRefresh: {
                     Task { await refreshAll() }
                 })
-            }
-
-            if !mountController.mountedDrives.isEmpty {
-                Divider()
-                if securityPresentation.isVisible {
-                    SecurityIndicatorsView(
-                        isolatedNetwork: .unknown,
-                        vpnBypass: .unknown,
-                        onHide: { securityPresentation.hide() }
-                    )
-                } else {
-                    HiddenSecurityIndicatorsView {
-                        securityPresentation.show()
+            } else {
+                DriveListView(
+                    drives: driveScanner.drives,
+                    isChineseOverride: settings.isChinese,
+                    onMount: { _ in
+                        extensionManager.openSystemExtensionSettings()
+                    },
+                    onUnmount: { drive in
+                        Task { await driveScanner.unmount(drive: drive) }
+                    },
+                    onOpenFinder: { drive in
+                        let state: MountState = drive.isReadOnly ? .mountedReadOnly : .mountedReadWrite
+                        finderOpener.open(drive, state: state, mountPoint: drive.mountPoint)
                     }
-                }
+                )
             }
 
-            if let errorMessage = mountController.errorMessage ?? remountController.errorMessage, errorMessage != "FDA_REQUIRED" {
-                Text(errorMessage).font(.caption).foregroundStyle(Color.ntfsRed)
-            }
-
-            if let warning = mountController.reconciliationWarning {
-                Text(warning).font(.caption).foregroundStyle(Color.ntfsYellow)
-            }
-
-            if diagnosePresentation.isVisible {
-                DiagnosePanel(runner: diagnoseRunner, mountState: appState.state) {
-                    diagnosePresentation.hide()
-                }
+            if let errorMessage = driveScanner.lastError {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(Color.ntfsRed)
             }
 
             Divider()
 
             PopoverFooterView(
-                diagnoseRunner: diagnoseRunner,
+                extensionManager: extensionManager,
                 settings: settings,
-                diagnosePresentationVisible: Binding(
-                    get: { diagnosePresentation.isVisible },
-                    set: { if $0 { diagnosePresentation.show() } else { diagnosePresentation.hide() } }
-                ),
-                onOpenSettings: navigation.showSettings,
+                onOpenSettings: onOpenSettings,
                 onOpenMainWindow: openMainWindow,
+                onRefresh: {
+                    Task { await refreshAll() }
+                },
                 onQuit: quit
             )
         }
@@ -290,17 +119,43 @@ public struct PopoverContentView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var otherAvailableDrives: [Drive] {
-        driveScanner.drives.filter { !mountController.mountedDriveIDs.contains($0.id) }
+    private var extensionStatusBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: extensionManager.isReady ? "checkmark.shield.fill" : "clock.arrow.circlepath")
+                .font(.system(size: 11))
+                .foregroundColor(extensionManager.isReady ? Color.ntfsGreen : Color.ntfsBlue)
+            Text(
+                extensionManager.isReady
+                ? (settings.isChinese ? "FSKit 系统扩展已就绪（只读/读写由系统原生托管）" : "FSKit Extension Ready (Native macOS Integration)")
+                : (settings.isChinese ? "正在检测 FSKit 文件系统扩展状态…" : "Checking FSKit extension status…")
+            )
+            .font(.system(size: 10.5))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.ntfsSecondaryBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
-    private func mountDrive(_ drive: Drive) {
-        Task { await mountController.mount(drive, mountPoint: nil, readOnly: false) }
+    private func syncAppState(for drives: [Drive]) {
+        if drives.isEmpty {
+            appState.state = .idle
+        } else if drives.contains(where: { $0.isMounted && !$0.isReadOnly }) {
+            appState.state = .mountedReadWrite
+        } else if drives.contains(where: { $0.isMounted && $0.isReadOnly }) {
+            appState.state = .mountedReadOnly
+        } else {
+            appState.state = .idle
+        }
     }
 
     private func refreshAll() async {
+        await extensionManager.refreshStatus()
         await driveScanner.refresh()
-        await mountController.reconcile(knownDrives: driveScanner.drives)
+        syncAppState(for: driveScanner.drives)
     }
 
     private func openMainWindow() {
@@ -309,11 +164,6 @@ public struct PopoverContentView: View {
     }
 
     private func quit() {
-        Task {
-            await mountController.unmount()
-            _ = try? await helperClient.teardown()
-            _ = try? await helperClient.exitHelper()
-            NSApp.terminate(nil)
-        }
+        NSApp.terminate(nil)
     }
 }

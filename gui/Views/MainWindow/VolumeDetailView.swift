@@ -19,17 +19,18 @@ public struct VolumeDetailView: View {
         locale.identifier.hasPrefix("zh")
     }
 
+    @MainActor
     public init(
         partition: Binding<DiskPartition>,
         diskOpController: DiskOperationController,
-        startupManager: StartupDiskManager = StartupDiskManager(),
+        startupManager: StartupDiskManager? = nil,
         onMount: @escaping () -> Void = {},
         onUnmount: @escaping () -> Void = {},
         onOpenFinder: @escaping () -> Void = {}
     ) {
         self._partition = partition
         self.diskOpController = diskOpController
-        self.startupManager = startupManager
+        self.startupManager = startupManager ?? StartupDiskManager()
         self.onMount = onMount
         self.onUnmount = onUnmount
         self.onOpenFinder = onOpenFinder

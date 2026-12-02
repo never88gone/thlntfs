@@ -1,10 +1,6 @@
 import SwiftUI
 
-/// One row per detected drive — `ui/prototype.html`'s "Drive row" comp (mounted/light/dirty
-/// variants, lines 134-161/313-339/583-613): icon-box + label/fsType·device + size, then a
-/// button row. Not-yet-mounted rows have no comp reference (the comp only shows mounted/idle-
-/// empty/dirty/error), so their single `[Mount]` pill is a reasonable extrapolation of the same
-/// visual language rather than an invented new one.
+/// 菜单栏列表中的单个 NTFS 磁盘驱动器行。
 public struct DriveRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
@@ -14,7 +10,7 @@ public struct DriveRow: View {
     public let isChineseOverride: Bool?
     public let onMount: () -> Void
     public let onUnmount: () -> Void
-    public let onMountAnyway: (() -> Void)?
+    public let onOpenFinder: (() -> Void)?
 
     public init(
         drive: Drive,
@@ -23,7 +19,7 @@ public struct DriveRow: View {
         isChineseOverride: Bool? = nil,
         onMount: @escaping () -> Void = {},
         onUnmount: @escaping () -> Void = {},
-        onMountAnyway: (() -> Void)? = nil
+        onOpenFinder: (() -> Void)? = nil
     ) {
         self.drive = drive
         self.isMounted = isMounted
@@ -31,7 +27,7 @@ public struct DriveRow: View {
         self.isChineseOverride = isChineseOverride
         self.onMount = onMount
         self.onUnmount = onUnmount
-        self.onMountAnyway = onMountAnyway
+        self.onOpenFinder = onOpenFinder
     }
 
     private var isChinese: Bool {
@@ -39,6 +35,14 @@ public struct DriveRow: View {
     }
 
     private var accentColor: Color { isDirty ? .ntfsYellow : .ntfsBlue }
+
+    private var subtitleText: String {
+        let fs = drive.fsType.uppercased()
+        if let mountPoint = drive.mountPoint, !mountPoint.isEmpty {
+            return "\(fs) · \(mountPoint)"
+        }
+        return "\(fs) · \(drive.identifier)"
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -57,9 +61,12 @@ public struct DriveRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(drive.label.isEmpty ? drive.identifier : drive.label)
                         .font(.system(size: 13, weight: .semibold))
-                    Text("\(drive.fsType.uppercased()) · /dev/\(drive.identifier)")
+                        .lineLimit(1)
+                    Text(subtitleText)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 Spacer()
                 Text(drive.size)
@@ -69,9 +76,19 @@ public struct DriveRow: View {
 
             if isMounted {
                 HStack(spacing: 6) {
-                    Button {
-                        onUnmount()
-                    } label: {
+                    if let onOpenFinder {
+                        Button(action: onOpenFinder) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text(L10n.tr("open_in_finder", isChinese: isChinese))
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassNeutral(colorScheme: colorScheme))
+                    }
+
+                    Button(action: onUnmount) {
                         HStack(spacing: 5) {
                             EjectGlyph()
                             Text(L10n.unmount(isChinese: isChinese))
@@ -81,24 +98,8 @@ public struct DriveRow: View {
                     .buttonStyle(.glassDestructive(colorScheme: colorScheme))
                     .help(TooltipCopy.text(for: .unmount))
                 }
-
-                if isDirty, let onMountAnyway {
-                    Button {
-                        onMountAnyway()
-                    } label: {
-                        HStack(spacing: 5) {
-                            MountAnywayGlyph()
-                            Text(L10n.mountAnyway(isChinese: isChinese))
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glassWarning())
-                    .help(TooltipCopy.text(for: .mountReadWriteAnyway))
-                }
             } else {
-                Button {
-                    onMount()
-                } label: {
+                Button(action: onMount) {
                     Text(L10n.quickMount(isChinese: isChinese))
                         .frame(maxWidth: .infinity)
                 }
@@ -110,46 +111,38 @@ public struct DriveRow: View {
     }
 }
 
-/// No drive rows to render — `PopoverContentView` shows the comp's rich empty-state block
-/// (icon + copy + Refresh) itself when idle with nothing detected; this view only composes the
-/// per-drive rows once at least one exists.
+/// 驱动器列表容器视图。
 public struct DriveListView: View {
     public let drives: [Drive]
-    public let mountedDriveID: String?
-    public let isDirty: Bool
     public let isChineseOverride: Bool?
     public let onMount: (Drive) -> Void
     public let onUnmount: (Drive) -> Void
-    public let onMountAnyway: (() -> Void)?
+    public let onOpenFinder: (Drive) -> Void
 
     public init(
         drives: [Drive],
-        mountedDriveID: String? = nil,
-        isDirty: Bool = false,
         isChineseOverride: Bool? = nil,
         onMount: @escaping (Drive) -> Void = { _ in },
         onUnmount: @escaping (Drive) -> Void = { _ in },
-        onMountAnyway: (() -> Void)? = nil
+        onOpenFinder: @escaping (Drive) -> Void = { _ in }
     ) {
         self.drives = drives
-        self.mountedDriveID = mountedDriveID
-        self.isDirty = isDirty
         self.isChineseOverride = isChineseOverride
         self.onMount = onMount
         self.onUnmount = onUnmount
-        self.onMountAnyway = onMountAnyway
+        self.onOpenFinder = onOpenFinder
     }
 
     public var body: some View {
         ForEach(drives) { drive in
             DriveRow(
                 drive: drive,
-                isMounted: drive.id == mountedDriveID,
-                isDirty: isDirty && drive.id == mountedDriveID,
+                isMounted: drive.isMounted,
+                isDirty: drive.isReadOnly,
                 isChineseOverride: isChineseOverride,
                 onMount: { onMount(drive) },
                 onUnmount: { onUnmount(drive) },
-                onMountAnyway: onMountAnyway
+                onOpenFinder: drive.isMounted ? { onOpenFinder(drive) } : nil
             )
         }
     }
