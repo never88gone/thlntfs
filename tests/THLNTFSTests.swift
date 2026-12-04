@@ -167,3 +167,12 @@ final class RustEngineABITests: XCTestCase {
         XCTAssertEqual(thlntfs_fsck(&cfg, true, &dirtyCleared), 0)
     }
 }
+
+final class UnifiedConfigAndVersionTests: XCTestCase {
+    func testBundleReadsUnifiedNameVersionAndNineDigitBuildNumber() {
+        let pv = ProductVersion.current()
+        XCTAssertEqual(pv.release, "1.0.0")
+        XCTAssertNotNil(pv.build.range(of: #"^\d{9}$"#, options: .regularExpression), "Unexpected build number: \(pv.build)")
+        XCTAssertEqual(L10n.appName(isChinese: true), Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+    }
+}

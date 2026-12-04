@@ -1,5 +1,23 @@
 default_platform(:mac)
 
+def read_unified_app_config
+  config_path = File.expand_path("../AppConfig.xcconfig", __dir__)
+  cfg = {}
+  File.readlines(config_path, chomp: true).each do |line|
+    next if line.strip.empty?
+    k, v = line.split("=", 2)
+    cfg[k.strip] = v.strip if k && v
+  end
+  cfg
+end
+
+def sync_metadata_app_name(app_name)
+  %w[zh-Hans en-US].each do |locale|
+    name_file = File.expand_path("metadata/#{locale}/name.txt", __dir__)
+    File.write(name_file, "#{app_name}\n") if File.exist?(File.dirname(name_file))
+  end
+end
+
 platform :mac do
   desc "加载 App Store Connect API Key（需先 source env.sh 注入标准环境变量）"
   private_lane :load_asc_key do
@@ -11,13 +29,22 @@ platform :mac do
     )
   end
 
-  desc "仅同步 App Store 元数据与截图（不重新上传安装包）"
+  desc "同步单一配置源文件 AppConfig.xcconfig 中的应用名称到 Fastlane 元数据"
+  lane :sync_config do
+    cfg = read_unified_app_config
+    sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
+    UI.message("Unified Config -> Name: #{cfg['APP_DISPLAY_NAME']}, Version: #{cfg['APP_VERSION']}, Build: #{cfg['APP_BUILD_NUMBER']}")
+  end
+
+  desc "仅同步 App Store 元数据与截图（自动从 AppConfig.xcconfig 读取版本）"
   lane :metadata do
     api_key = load_asc_key
+    cfg = read_unified_app_config
+    sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
     deliver(
       api_key: api_key,
       platform: "osx",
-      app_version: "1.0.0",
+      app_version: cfg.fetch("APP_VERSION"),
       skip_binary_upload: true,
       skip_metadata: false,
       skip_screenshots: false,
@@ -27,14 +54,16 @@ platform :mac do
     )
   end
 
-  desc "同步元数据、截图并提交 Mac App Store 审核（绑定已上传的 1.0.0 Build）"
+  desc "同步元数据、截图并提交 Mac App Store 审核（绑定 AppConfig.xcconfig 中指定的版本和编译号）"
   lane :submit_existing do
     api_key = load_asc_key
+    cfg = read_unified_app_config
+    sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
     deliver(
       api_key: api_key,
       platform: "osx",
-      app_version: "1.0.0",
-      build_number: "1.0.0",
+      app_version: cfg.fetch("APP_VERSION"),
+      build_number: cfg.fetch("APP_BUILD_NUMBER"),
       skip_binary_upload: true,
       skip_metadata: false,
       skip_screenshots: false,
@@ -45,10 +74,12 @@ platform :mac do
     )
   end
 
-  desc "全自动归档构建、导出 pkg 并上传提交 Mac App Store"
+  desc "按 年+年内第几天+时分 自动刷新编译号、归档构建并上传提交 Mac App Store"
   lane :release do
     api_key = load_asc_key
-    sh("cd .. && xcodegen generate --spec project.yml")
+    sh("cd .. && ./build/bump-build.sh && xcodegen generate --spec project.yml")
+    cfg = read_unified_app_config
+    sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
     build_mac_app(
       project: "THLNTFS.xcodeproj",
       scheme: "THLNTFS",
@@ -61,7 +92,7 @@ platform :mac do
       api_key: api_key,
       platform: "osx",
       pkg: "dist/mas/THLNTFS.pkg",
-      app_version: "1.0.0",
+      app_version: cfg.fetch("APP_VERSION"),
       overwrite_screenshots: true,
       submit_for_review: true,
       automatic_release: true,

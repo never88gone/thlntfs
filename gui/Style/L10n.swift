@@ -124,7 +124,13 @@ public enum L10n {
 
     // MARK: - 应用名称与主窗口
     public static func appName(isChinese: Bool = true) -> String {
-        string("app_name", isChinese: isChinese, default: "THLNTFS")
+        if let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !displayName.isEmpty {
+            return displayName
+        }
+        if let bundleName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !bundleName.isEmpty {
+            return bundleName
+        }
+        return string("app_name", isChinese: isChinese, default: "THLNTFS")
     }
 
     public static func mainWindowTitle(isChinese: Bool = true) -> String {

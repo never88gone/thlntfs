@@ -1,6 +1,19 @@
+def load_app_config
+  config_path = File.expand_path("../AppConfig.xcconfig", __dir__)
+  cfg = {}
+  File.readlines(config_path, chomp: true).each do |line|
+    next if line.strip.empty?
+    k, v = line.split("=", 2)
+    cfg[k.strip] = v.strip if k && v
+  end
+  cfg
+end
+
+APP_CFG = load_app_config
+
 app_identifier("com.never88gone.thlntfs")
 platform("osx")
-app_version("1.0.0")
+app_version(APP_CFG.fetch("APP_VERSION"))
 
 copyright("© 2026 糖葫芦")
 primary_category("UTILITIES")

@@ -3,6 +3,21 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." &>/dev/null && pwd)"
+CONFIG_FILE="$REPO_ROOT/AppConfig.xcconfig"
+
+if [[ "${THLNTFS_AUTO_BUMP:-0}" == "1" ]]; then
+  "$SCRIPT_DIR/bump-build.sh"
+fi
+
+# 从单一配置源读取名称、版本、编译号
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "package-app: HARD-STOP — missing $CONFIG_FILE" >&2
+  exit 1
+fi
+while IFS='=' read -r key val; do
+  [[ -z "${key:-}" ]] && continue
+  export "$key=$val"
+done < "$CONFIG_FILE"
 
 OUT_DIR="${THLNTFS_APP_OUT_DIR:-$REPO_ROOT/dist}"
 APP_NAME="${THLNTFS_APP_NAME:-THLNTFS.app}"
@@ -11,12 +26,12 @@ DERIVED_DATA="${THLNTFS_DERIVED_DATA:-/tmp/thlntfs-deriveddata}"
 CONFIGURATION="${THLNTFS_CONFIGURATION:-Release}"
 SIGN_IDENTITY="${THLNTFS_SIGN_IDENTITY:--}"
 
-echo "=== THLNTFS v2.0 Package Pipeline ($CONFIGURATION) ==="
+echo "=== ${APP_DISPLAY_NAME} v${APP_VERSION} (${APP_BUILD_NUMBER}) Package Pipeline ($CONFIGURATION) ==="
 
 # 1. 构建 Rust 纯用户态 NTFS 静态引擎库
 "$SCRIPT_DIR/build-rust.sh"
 
-# 2. 生成 Xcode 工程
+# 2. 生成 Xcode 工程（引用 AppConfig.xcconfig）
 xcodegen generate --spec "$REPO_ROOT/project.yml" --project "$REPO_ROOT"
 
 # 3. 编译主应用与 FSKit 扩展
@@ -38,7 +53,6 @@ fi
 rm -rf "$APP"
 cp -R "$BUILT_APP" "$APP"
 
-# 确认 FSKit .appex 位于 Contents/Extensions/（若 Xcode 放在 PlugIns 则规整）
 EXT_DIR="$APP/Contents/Extensions"
 APPEX_PATH="$EXT_DIR/THLNTFSFileSystem.appex"
 PLUGINS_APPEX="$APP/Contents/PlugIns/THLNTFSFileSystem.appex"
@@ -65,4 +79,4 @@ codesign --force --sign "$SIGN_IDENTITY" \
   "$APP"
 
 codesign --verify --deep --strict --verbose=2 "$APP"
-echo "package-app: done — $APP"
+echo "package-app: done — $APP (v${APP_VERSION} / build ${APP_BUILD_NUMBER})"

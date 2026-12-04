@@ -11,8 +11,17 @@ public struct DiagnosticsAboutTab: View {
         locale.identifier.hasPrefix("zh")
     }
 
-    private var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    private var productVersion: ProductVersion {
+        ProductVersion.current()
+    }
+
+    private var versionLabel: String {
+        let release = productVersion.release == "Unknown" ? "1.0.0" : productVersion.release
+        let build = productVersion.build
+        if build == "Unknown" || build == release {
+            return release
+        }
+        return "\(release) (\(build))"
     }
 
     private struct OpenSourceLib: Identifiable {
@@ -123,9 +132,9 @@ public struct DiagnosticsAboutTab: View {
                         }
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(L10n.tr("about_app_name", isChinese: isChinese))
+                            Text(L10n.appName(isChinese: isChinese))
                                 .font(.system(size: 15, weight: .bold))
-                            Text(isChinese ? "版本 \(currentVersion) (FSKit 原生沙箱架构)" : "Version \(currentVersion) (Native FSKit Sandbox)")
+                            Text(isChinese ? "版本 \(versionLabel) (FSKit 原生沙箱架构)" : "Version \(versionLabel) (Native FSKit Sandbox)")
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
 

@@ -19,6 +19,13 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Load Unified App Config
+        id: app_config
+        run: |
+          while IFS='=' read -r k v; do
+            [ -n "$k" ] && echo "$k=$v" >> "$GITHUB_OUTPUT"
+          done < AppConfig.xcconfig
+
       - name: Select Xcode (macOS 15.4+ SDK)
         run: |
           latest_xcode=$(ls -d /Applications/Xcode_16*.app /Applications/Xcode_2*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
@@ -73,7 +80,7 @@ jobs:
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: THLNTFS-v1.0.0-macOS
+          name: THLNTFS-v${{ steps.app_config.outputs.APP_VERSION }}-${{ steps.app_config.outputs.APP_BUILD_NUMBER }}-macOS
           path: |
             dist/THLNTFS.dmg
             dist/THLNTFS.dmg.sha256
