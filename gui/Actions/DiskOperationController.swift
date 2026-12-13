@@ -13,7 +13,7 @@ public final class DiskOperationController: ObservableObject {
 
     public init() {}
 
-    /// 执行真实的文件系统验证与修复（经由 FSKit startCheck 执行一致性修复与脏日志清理）
+    /// 执行真实的文件系统验证与修复（经由 FSKit fsck_fskit -t thlntfs 执行一致性修复与脏日志清理）
     public func verifyAndRepair(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
             lastErrorMessage = "拒绝操作无效或内置系统分区: \(partition.bsdName)"
@@ -28,6 +28,38 @@ public final class DiskOperationController: ObservableObject {
         isOperationSuccessful = false
 
         let bsd = partition.bsdName
+        let wasMounted = partition.isMounted
+        if partition.fileSystem.isNTFS {
+            if wasMounted {
+                operationLogs.append("$ /usr/sbin/diskutil unmount \(bsd)")
+                _ = await Task.detached(priority: .userInitiated) {
+                    SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["unmount", bsd])
+                }.value
+            }
+            operationLogs.append("$ /sbin/fsck_fskit -t thlntfs -y /dev/\(bsd)")
+            operationProgress = 0.45
+
+            let res = await Task.detached(priority: .userInitiated) {
+                SystemDiskScanner.runCommand("/sbin/fsck_fskit", arguments: ["-t", "thlntfs", "-y", "/dev/\(bsd)"])
+            }.value
+
+            operationLogs.append(contentsOf: res.output.split(whereSeparator: \.isNewline).map(String.init))
+            if wasMounted {
+                _ = await SystemDiskScanner.mountNTFSReadWrite(bsdName: bsd, preferredLabel: partition.label)
+            }
+            operationProgress = 1.0
+            if res.status == 0 {
+                operationLogs.append(L10n.tr("op_log_fs_healthy"))
+                isOperationSuccessful = true
+            } else {
+                let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                lastErrorMessage = errText.isEmpty ? "fsck_fskit 退出码 \(res.status)" : errText
+                isOperationSuccessful = false
+            }
+            isOperating = false
+            return isOperationSuccessful
+        }
+
         operationLogs.append("$ /usr/sbin/diskutil repairVolume \(bsd)")
         operationProgress = 0.45
 
@@ -53,7 +85,7 @@ public final class DiskOperationController: ObservableObject {
         return isOperationSuccessful
     }
 
-    /// 执行真实抹掉并格式化为目标文件系统
+    /// 执行真实抹掉并格式化为目标文件系统（NTFS 使用原生 FSKit newfs_fskit -t thlntfs）
     public func eraseAsNTFS(
         partition: DiskPartition,
         newLabel: String,
@@ -75,14 +107,48 @@ public final class DiskOperationController: ObservableObject {
 
         let rawLabel = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalLabel = rawLabel.isEmpty ? "Untitled_NTFS" : rawLabel
-        let fsFormat: String = switch targetFileSystem {
-        case .ntfs: "thlntfs"
-        case .exfat: "ExFAT"
-        case .fat32: "MS-DOS FAT32"
-        default: "thlntfs"
+        let bsd = partition.bsdName
+
+        if targetFileSystem == .ntfs {
+            operationLogs.append("$ /usr/sbin/diskutil unmount \(bsd)")
+            operationProgress = 0.25
+            _ = await Task.detached(priority: .userInitiated) {
+                SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["unmount", bsd])
+            }.value
+
+            operationLogs.append("$ /sbin/newfs_fskit -t thlntfs -v \(finalLabel) -c \(clusterSize) /dev/\(bsd)")
+            operationProgress = 0.55
+
+            let res = await Task.detached(priority: .userInitiated) {
+                SystemDiskScanner.runCommand(
+                    "/sbin/newfs_fskit",
+                    arguments: ["-t", "thlntfs", "-v", finalLabel, "-c", "\(clusterSize)", "/dev/\(bsd)"]
+                )
+            }.value
+
+            operationLogs.append(contentsOf: res.output.split(whereSeparator: \.isNewline).map(String.init))
+            if res.status == 0 {
+                operationProgress = 0.85
+                _ = await SystemDiskScanner.mountNTFSReadWrite(bsdName: bsd, preferredLabel: finalLabel)
+                operationProgress = 1.0
+                operationLogs.append(L10n.tr("op_log_format_success"))
+                isOperationSuccessful = true
+            } else {
+                operationProgress = 1.0
+                let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                lastErrorMessage = errText.isEmpty ? "newfs_fskit 退出码 \(res.status)" : errText
+                isOperationSuccessful = false
+            }
+            isOperating = false
+            return isOperationSuccessful
         }
 
-        let bsd = partition.bsdName
+        let fsFormat: String = switch targetFileSystem {
+        case .exfat: "ExFAT"
+        case .fat32: "MS-DOS FAT32"
+        default: "ExFAT"
+        }
+
         operationLogs.append("$ /usr/sbin/diskutil eraseVolume \(fsFormat) \(finalLabel) \(bsd)")
         operationProgress = 0.45
 

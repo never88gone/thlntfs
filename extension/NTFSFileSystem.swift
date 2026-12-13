@@ -36,13 +36,14 @@ final class NTFSFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, FSMa
             return
         }
         let adapter = BlockDeviceIO(resource: blockDevice)
+        let readOnly = options.taskOptions.contains("--rdonly") || options.taskOptions.contains("-r") || !blockDevice.isWritable
+
         do {
             let info = try RustNTFSBridge.probe(device: adapter)
             let name = RustNTFSBridge.extractCString(info.volume_name)
             let displayName = name.isEmpty ? "NTFS" : name
             let uuid = RustNTFSBridge.uuid(fromSerial: info.serial_number)
             let volumeID = FSVolume.Identifier(uuid: uuid)
-            let readOnly = options.taskOptions.contains("--rdonly") || options.taskOptions.contains("-r") || !blockDevice.isWritable
 
             let volume = NTFSVolume(
                 volumeID: volumeID,
@@ -54,8 +55,17 @@ final class NTFSFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, FSMa
             containerStatus = .ready
             replyHandler(volume, nil)
         } catch {
-            containerStatus = .notReady(status: error)
-            replyHandler(nil, error)
+            // 允许在尚未格式化或需要修复的设备进入维护阶段（供 newfs_fskit / fsck_fskit 调用 startFormat/startCheck）
+            let placeholder = NTFSVolume(
+                volumeID: FSVolume.Identifier(uuid: UUID()),
+                volumeName: FSFileName(string: "NTFS"),
+                device: adapter,
+                readOnly: readOnly,
+                requireFormattedOnActivate: true
+            )
+            currentBlockDevice = blockDevice
+            containerStatus = .ready
+            replyHandler(placeholder, nil)
         }
     }
 
@@ -99,18 +109,23 @@ final class NTFSFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, FSMa
         }
         let progress = Progress(totalUnitCount: 100)
         let adapter = BlockDeviceIO(resource: blockDevice)
-        let volumeName = Self.parseVolumeName(from: options.taskOptions) ?? "NTFS"
+        let volumeName = Self.parseOptionValue(from: options.taskOptions, flags: ["-v", "-n"]) ?? "NTFS"
+        let requestedCluster = Self.parseOptionValue(from: options.taskOptions, flags: ["-c"]).flatMap { Int($0) } ?? 4096
+        let validClusters: Set<Int> = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
+        let clusterSize = validClusters.contains(requestedCluster) ? requestedCluster : 4096
 
         DispatchQueue.global(qos: .userInitiated).async {
-            task.logMessage("Formatting NTFS volume '\(volumeName)'...")
+            task.logMessage("Formatting NTFS volume '\(volumeName)' (cluster \(clusterSize)B)...")
+            progress.completedUnitCount = 25
             var cfg = adapter.makeConfig(allowWrite: true)
             let rc = withExtendedLifetime(adapter) {
                 volumeName.withCString { cLabel in
-                    thlntfs_mkfs(&cfg, 4096, cLabel)
+                    thlntfs_mkfs(&cfg, UInt32(clusterSize), cLabel)
                 }
             }
             progress.completedUnitCount = 100
             if rc == 0 {
+                task.logMessage("NTFS format complete: '\(volumeName)'.")
                 task.didComplete(error: nil)
             } else {
                 task.didComplete(error: RustNTFSBridge.lastPOSIXError())
@@ -119,9 +134,15 @@ final class NTFSFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations, FSMa
         return progress
     }
 
-    private static func parseVolumeName(from args: [String]) -> String? {
-        for i in args.indices where (args[i] == "-v" || args[i] == "-n") && i + 1 < args.count {
-            return args[i + 1]
+    private static func parseOptionValue(from args: [String], flags: [String]) -> String? {
+        for i in args.indices {
+            let arg = args[i]
+            if flags.contains(arg), i + 1 < args.count {
+                return args[i + 1]
+            }
+            for flag in flags where arg.hasPrefix(flag) && arg.count > flag.count {
+                return String(arg.dropFirst(flag.count))
+            }
         }
         return nil
     }

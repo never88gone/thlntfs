@@ -211,6 +211,10 @@ final class UnifiedConfigAndVersionTests: XCTestCase {
         let gptOrder = try XCTUnwrap(mediaTypes["EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"]?["FSProbeOrder"] as? Int)
         XCTAssertLessThan(winOrder, 1000)
         XCTAssertLessThan(gptOrder, 2000)
+
+        let formatSyntax = try XCTUnwrap(attrs["FSFormatOptionSyntax"] as? [String: String])
+        XCTAssertTrue(formatSyntax["shortOptions"]?.contains("v:") == true)
+        XCTAssertTrue(formatSyntax["shortOptions"]?.contains("c:") == true)
     }
 
     func testNTFSDetectionDistinguishesTHLNTFSFromExFAT() {

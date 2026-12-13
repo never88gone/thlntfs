@@ -10,13 +10,21 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     private var handle: OpaquePointer?
     private let stateLock = NSLock()
     private let isReadOnlyRequested: Bool
+    private let requireFormattedOnActivate: Bool
     private var isVolumeReadOnly: Bool
     private var cachedClusterSize: Int = 4096
     private var itemsByRecord: [UInt64: NTFSItem] = [:]
 
-    init(volumeID: FSVolume.Identifier, volumeName: FSFileName, device: BlockDeviceIO, readOnly: Bool) {
+    init(
+        volumeID: FSVolume.Identifier,
+        volumeName: FSFileName,
+        device: BlockDeviceIO,
+        readOnly: Bool,
+        requireFormattedOnActivate: Bool = false
+    ) {
         self.device = device
         self.isReadOnlyRequested = readOnly || !device.isWritable
+        self.requireFormattedOnActivate = requireFormattedOnActivate
         self.isVolumeReadOnly = self.isReadOnlyRequested
         super.init(volumeID: volumeID, volumeName: volumeName)
     }
@@ -160,6 +168,14 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     // MARK: - FSVolume.Operations
 
     func activate(options: FSTaskOptions, replyHandler: @escaping (FSItem?, (any Error)?) -> Void) {
+        if requireFormattedOnActivate {
+            do {
+                _ = try RustNTFSBridge.probe(device: device)
+            } catch {
+                replyHandler(nil, error)
+                return
+            }
+        }
         let forceRO = isReadOnlyRequested || options.taskOptions.contains("--rdonly") || options.taskOptions.contains("-r")
         var cfg = device.makeConfig(allowWrite: !forceRO)
         // 默认开启 $LogFile 安全日志回放，避免 Windows 非正常弹出后直接降级只读
