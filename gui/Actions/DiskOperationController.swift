@@ -28,11 +28,17 @@ public final class DiskOperationController: ObservableObject {
     public func renameVolume(partition: DiskPartition, newLabel: String) async -> Bool {
         let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty, !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
-            lastErrorMessage = "不支持重命名内置磁盘或无效名称"
+            lastErrorMessage = L10n.text(
+                "不支持重命名内置磁盘或无效名称",
+                en: "Renaming internal disks or using an empty label is not supported."
+            )
             return false
         }
         guard let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
-            lastErrorMessage = "请先确保磁盘卷处于已挂载状态后再重命名"
+            lastErrorMessage = L10n.text(
+                "请先确保磁盘卷处于已挂载状态后再重命名",
+                en: "Mount the volume before renaming it."
+            )
             return false
         }
 
@@ -47,11 +53,13 @@ public final class DiskOperationController: ObservableObject {
                 mountPoint: mountPoint,
                 promptMessage: L10n.text(
                     "请点击下方按钮授予“\(mountPoint)”目录的写入权限，以应用新卷标名称。",
-                    en: "Grant access to \"\(mountPoint)\" so THLNTFS can update the volume label.",
-                    isChinese: true
+                    en: "Grant access to \"\(mountPoint)\" so THLNTFS can update the volume label."
                 )
             ) else {
-                lastErrorMessage = "未获取目录写入权限，已取消重命名"
+                lastErrorMessage = L10n.text(
+                    "未获取目录写入权限，已取消重命名",
+                    en: "Directory access was not granted; rename cancelled."
+                )
                 isOperationSuccessful = false
                 return false
             }
@@ -95,7 +103,10 @@ public final class DiskOperationController: ObservableObject {
     /// 真实写入或移除磁盘根目录 `.metadata_never_index`，沙盒下需先经过 `NSOpenPanel` 目录授权，失败如实返回 `false`
     public func toggleSpotlight(partition: DiskPartition, disable: Bool) -> Bool {
         guard !partition.isInternal, let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
-            lastErrorMessage = "磁盘未挂载，无法修改 Spotlight 索引状态"
+            lastErrorMessage = L10n.text(
+                "磁盘未挂载，无法修改 Spotlight 索引状态",
+                en: "Mount the volume before changing Spotlight indexing settings."
+            )
             return false
         }
 
@@ -108,11 +119,13 @@ public final class DiskOperationController: ObservableObject {
                 mountPoint: mountPoint,
                 promptMessage: L10n.text(
                     "请授权访问“\(mountPoint)”以\(disable ? "创建" : "移除") .metadata_never_index 控制文件。",
-                    en: "Grant access to \"\(mountPoint)\" to \(disable ? "create" : "remove") .metadata_never_index.",
-                    isChinese: true
+                    en: "Grant access to \"\(mountPoint)\" to \(disable ? "create" : "remove") .metadata_never_index."
                 )
             ) else {
-                lastErrorMessage = "未授予卷根目录权限，Spotlight 设置未生效"
+                lastErrorMessage = L10n.text(
+                    "未授予卷根目录权限，Spotlight 设置未生效",
+                    en: "Volume root access was not granted; Spotlight setting unchanged."
+                )
                 return false
             }
             didStartAccess = scoped.startAccessingSecurityScopedResource()
@@ -146,7 +159,10 @@ public final class DiskOperationController: ObservableObject {
             return false
         }
         if SystemDiskScanner.isSandboxed {
-            lastErrorMessage = "App Sandbox 模式下请使用系统「磁盘工具」执行急救验证与修复。"
+            lastErrorMessage = L10n.text(
+                "App Sandbox 模式下请使用系统「磁盘工具」执行急救验证与修复。",
+                en: "Inside App Sandbox, please use Apple Disk Utility to run First Aid verification and repair."
+            )
             openSystemDiskUtility()
             return false
         }
@@ -227,7 +243,10 @@ public final class DiskOperationController: ObservableObject {
             return false
         }
         if SystemDiskScanner.isSandboxed {
-            lastErrorMessage = "App Sandbox 模式下请使用系统「磁盘工具」执行抹掉与格式化。"
+            lastErrorMessage = L10n.text(
+                "App Sandbox 模式下请使用系统「磁盘工具」执行抹掉与格式化。",
+                en: "Inside App Sandbox, please use Apple Disk Utility to erase and format disks."
+            )
             openSystemDiskUtility()
             return false
         }
@@ -340,7 +359,7 @@ public final class DiskOperationController: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = L10n.appName()
         panel.message = promptMessage
-        panel.prompt = "授权访问"
+        panel.prompt = L10n.text("授权访问", en: "Grant Access")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false

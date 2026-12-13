@@ -53,8 +53,7 @@ public final class SystemDiskScanner: ObservableObject {
         guard !Self.isSandboxed else {
             lastScanError = L10n.text(
                 "未挂载或无有效挂载点，无法在沙盒内执行推出操作",
-                en: "Volume has no active mount point to eject inside App Sandbox.",
-                isChinese: true
+                en: "Volume has no active mount point to eject inside App Sandbox."
             )
             return false
         }
@@ -107,7 +106,10 @@ public final class SystemDiskScanner: ObservableObject {
                 false,
                 nil,
                 true,
-                "App Sandbox 环境下无法直接执行系统底层重挂，请弹出后重新接入设备以由系统自动通过 THLNTFS 读写挂载。"
+                L10n.text(
+                    "App Sandbox 环境下无法直接执行系统底层重挂，请弹出后重新接入设备以由系统自动通过 THLNTFS 读写挂载。",
+                    en: "Inside App Sandbox, direct low-level remount is restricted. Reconnect the drive or mount via Finder/Disk Utility so macOS mounts it with THLNTFS."
+                )
             )
         }
         return await Task.detached(priority: .userInitiated) {

@@ -68,7 +68,7 @@ public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var displayName: String {
-        localizedName(isChinese: true)
+        localizedName(isChinese: L10n.isCurrentChinese)
     }
 }
 

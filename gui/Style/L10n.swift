@@ -63,10 +63,14 @@ public enum L10n {
         return String(format: format, arguments: args)
     }
 
-    /// 双语回退辅助方法
-    @inlinable
-    public static func text(_ chinese: String, en english: String, isChinese: Bool) -> String {
-        isChinese ? chinese : english
+    /// 当前界面语言是否为中文（未传入覆盖项时依据设置与系统语言判定）
+    public static var isCurrentChinese: Bool {
+        resolveIsChinese(nil)
+    }
+
+    /// 双语回退辅助方法（未显式指定时自动跟随当前应用/系统语言）
+    public static func text(_ chinese: String, en english: String, isChinese: Bool? = nil) -> String {
+        resolveIsChinese(isChinese) ? chinese : english
     }
 
     // MARK: - 资源加载核心

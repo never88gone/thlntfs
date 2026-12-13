@@ -32,11 +32,18 @@ submission_information({
 })
 
 app_review_information(
-  first_name: ENV["APP_REVIEW_FIRST_NAME"] || "Reviewer",
-  last_name: ENV["APP_REVIEW_LAST_NAME"] || "Contact",
+  first_name: ENV["APP_REVIEW_FIRST_NAME"] || "Xiangfeng",
+  last_name: ENV["APP_REVIEW_LAST_NAME"] || "Zhao",
   phone_number: ENV["APP_REVIEW_PHONE"] || "",
   email_address: ENV["APP_REVIEW_EMAIL"] || "support@thltv.com",
   demo_user: "",
   demo_password: "",
-  notes: "THLNTFS is a pure App Sandbox macOS utility built on Apple FSKit (THLNTFSFileSystem.appex) and a pure Rust NTFS engine. No user account or login is required. After launching, enable the THLNTFSFileSystem extension in System Settings > General > Login Items & Extensions to mount NTFS drives natively."
+  notes: <<~NOTES.strip
+    THLNTFS is an offline macOS 15.4+ App Sandbox utility built on Apple FSKit (THLNTFSFileSystem.appex) and a pure Rust NTFS engine.
+    No user account or login is required.
+    1. To test NTFS read/write mounting: launch THLNTFS, open System Settings > General > Login Items & Extensions > File System Extensions and enable THLNTFS, then connect an external NTFS USB/SSD drive.
+    2. Volume label renaming and toggling .metadata_never_index prompt for explicit user directory access via NSOpenPanel (Security-Scoped Bookmark) inside App Sandbox.
+    3. Disk formatting/erasing and First Aid hand off directly to Apple Disk Utility.
+    Privacy Policy & Support documentation: https://github.com/never88gone/thlntfs
+  NOTES
 )

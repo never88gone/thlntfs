@@ -1,0 +1,5 @@
+THLNTFS 1.0.0 首次上架 Mac App Store：
+• 基于 Apple 原生 FSKit 与纯 Rust 用户态 NTFS 引擎，免关闭 SIP 原生读写挂载 NTFS 外置磁盘
+• 支持物理分区拓扑（MBR/GPT 分片）、真实容量分布、硬件接口参数与实时 IOKit 读写吞吐量监测
+• 支持沙盒安全授权的 NTFS 卷标在线重命名、Spotlight 索引开关（.metadata_never_index）、访达定位与一键推出
+• 集成轻量菜单栏助手、中英双语界面、跟随系统深浅色外观及开机自启动

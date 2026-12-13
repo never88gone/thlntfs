@@ -338,4 +338,23 @@ final class UnifiedConfigAndVersionTests: XCTestCase {
         )
         XCTAssertEqual(spy.openedPaths, ["/Volumes/NewNTFS"])
     }
+
+    func testExternalWin10DiskAndDrivesMatchRealHardwareWhenAttached() throws {
+        let partitions = SystemDiskScanner.performNativeScan()
+        XCTAssertFalse(partitions.isEmpty)
+
+        if let win10 = partitions.first(where: { $0.mountPoint == "/Volumes/Win10" }) {
+            XCTAssertFalse(win10.isInternal)
+            XCTAssertEqual(win10.fileSystem, .ntfs)
+            XCTAssertTrue(win10.isMounted)
+            XCTAssertFalse(win10.isReadOnly)
+            XCTAssertFalse(win10.mountedByAppleReadOnlyNTFS)
+            XCTAssertEqual(win10.partitionScheme, "MBR (FDisk)")
+            XCTAssertGreaterThan(win10.totalBytes, 20_000_000_000)
+            XCTAssertFalse(win10.siblingPartitions.isEmpty)
+
+            let sample = DiskIOStatsReader.sample(bsdName: win10.bsdName)
+            XCTAssertNotNil(sample)
+        }
+    }
 }

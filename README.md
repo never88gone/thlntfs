@@ -1,6 +1,6 @@
 <p align="center">
   <img src="docs/screenshots/01_app_icon.png" width="96" height="96" alt="THLNTFS Icon"><br>
-  <h1 align="center">THLNTFS for Mac (v2.0)</h1>
+  <h1 align="center">THLNTFS for Mac</h1>
 </p>
 
 <p align="center">
@@ -8,15 +8,23 @@
   100% App Sandbox · 零内核扩展 · 免关闭 SIP · Universal (Apple Silicon & Intel)
 </p>
 
+<p align="center">
+  <a href="PRIVACY.md">隐私政策 / Privacy Policy</a> ·
+  <a href="SUPPORT.md">技术支持 / Support</a> ·
+  <a href="https://www.thltv.com/app/thl-ntfs">产品主页 / Website</a>
+</p>
+
 ---
 
-## ✨ v2.0 核心特性
+## ✨ 核心特性
 
-- **Apple 原生 FSKit 扩展**：通过用户态 `FSModule` (`THLNTFSFileSystem.appex`) 原生接入 macOS，免 root 助手、免关闭 SIP、支持 Mac App Store 分发合规。
-- **纯 Rust 内存安全引擎**：底层采用纯 Rust 用户态 NTFS 驱动引擎，支持读写、目录索引、空间回收与脏位检测。
-- **全沙箱运行与优雅界面**：原生 SwiftUI 菜单栏面板与独立主管理窗口，支持中英双语与浅/深色外观。
+- **Apple 原生 FSKit 扩展**：通过用户态 `FSModule` (`THLNTFSFileSystem.appex`) 原生接入 macOS，免 Root 助手、免关闭 SIP、符合 Mac App Store 沙盒审核规范。
+- **纯 Rust 内存安全引擎**：底层采用纯 Rust 用户态 NTFS 驱动引擎，支持 MFT 主文件表解析、B-Tree 目录索引、大文件多段 `$DATA` 簇扩展、块缓存持久化及脏位检测。
+- **真实硬件探测与可视化管理**：基于 IOKit 与 DiskArbitration 实时读取物理分区拓扑（MBR/GPT 分片）、真实容量、卷参数与 `IOBlockStorageDriver` 物理读写吞吐量。
+- **沙盒安全磁盘管理操作**：支持经过 `NSOpenPanel`（Security-Scoped Bookmark）显式授权后的 NTFS 卷标在线重命名、`.metadata_never_index` Spotlight 索引开关、访达安全定位与一键推出；底层检查与擦除直接联动系统原生「磁盘工具」。
+- **轻量菜单栏助手与原生双语**：原生 SwiftUI 构建，完整支持简体中文 / English 双语切换与浅/深色外观。
 
-> **系统要求**：macOS 15.4 (Sequoia) 及以上版本（推荐 macOS 26 / 27），支持 Apple Silicon 与 Intel。
+> **系统要求**：macOS 15.4 (Sequoia) 及以上版本，支持 Apple Silicon 与 Intel。
 
 ---
 
@@ -32,13 +40,16 @@ xcodegen generate --spec project.yml
 ./build/package-app.sh
 ```
 
-详细架构与上架设计参见 [docs/PRD-v2.0.md](docs/PRD-v2.0.md)。
+更多文档详见：
+- [隐私政策 / Privacy Policy](PRIVACY.md)
+- [使用指南与技术支持 / Support](SUPPORT.md)
+- [架构设计文档](docs/PRD-v2.0.md)
 
 ---
 
 ## 🧱 第三方开源库
 
-THLNTFS v2.0 仅引入宽松开源许可（Apache-2.0 / MIT）的纯 Rust 组件，无任何 GPL 依赖。在 App 内 **偏好设置 -> 诊断与关于** 中也可查看：
+THLNTFS 仅引入宽松开源许可（Apache-2.0 / MIT）的纯 Rust 组件，无任何 GPL 依赖。在 App 内 **偏好设置 -> 诊断与关于** 中也可查看：
 
 | 组件名称 | 许可协议 | 用途说明 |
 | :--- | :--- | :--- |

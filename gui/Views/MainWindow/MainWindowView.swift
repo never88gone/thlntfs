@@ -88,7 +88,7 @@ public struct MainWindowView: View {
             Task {
                 await refreshAll()
                 if selectedPartitionId == nil {
-                    selectedPartitionId = partitions.first?.id
+                    selectedPartitionId = partitions.first(where: { $0.fileSystem.isNTFS })?.id ?? partitions.first?.id
                 }
             }
         }
@@ -257,7 +257,7 @@ public struct MainWindowView: View {
 
         self.partitions = result
         if selectedPartitionId == nil || !result.contains(where: { $0.id == selectedPartitionId }) {
-            selectedPartitionId = result.first?.id
+            selectedPartitionId = result.first(where: { $0.fileSystem.isNTFS })?.id ?? result.first?.id
         }
     }
 }

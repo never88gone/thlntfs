@@ -1,0 +1,5 @@
+Initial Mac App Store release of THLNTFS 1.0.0:
+• Native NTFS read/write external disk support via Apple FSKit and a pure Rust NTFS engine inside App Sandbox (SIP intact)
+• Live hardware telemetry powered by IOKit & DiskArbitration: partition slice map, real capacity breakdown, and real-time MB/s throughput
+• Sandboxed volume label renaming, Spotlight indexing control (.metadata_never_index) via NSOpenPanel access, safe eject, and Disk Utility handoff
+• Menu bar assistant, Simplified Chinese & English localization, Dark/Light mode, and launch-at-login support
