@@ -3,8 +3,8 @@ import AppKit
 
 /// No-drives empty-state copy, extracted as testable constants
 public enum EmptyStateCopy {
-    public static let title = "No NTFS / ext drives connected"
-    public static let subtitle = "Connect an NTFS or ext drive to\nget started"
+    public static let title = "No NTFS drives connected"
+    public static let subtitle = "Connect an NTFS drive to\nget started"
 }
 
 /// 菜单栏卡片无磁盘时的空状态组件

@@ -1,7 +1,8 @@
 import Foundation
+import AppKit
 import SwiftUI
 
-/// 负责处理高级磁盘维护操作（格式化、文件系统一致性修复、卷标修改与卷属性）的控制器
+/// 负责处理沙盒安全磁盘管理、Security-Scoped 授权、卷标重命名与 Spotlight 索引配置的真实控制器
 @MainActor
 public final class DiskOperationController: ObservableObject {
     @Published public var isOperating: Bool = false
@@ -11,12 +12,142 @@ public final class DiskOperationController: ObservableObject {
     @Published public var lastErrorMessage: String? = nil
     @Published public var isOperationSuccessful: Bool = false
 
-    public init() {}
+    private let defaults: UserDefaults
 
-    /// 执行真实的文件系统验证与修复（经由 FSKit fsck_fskit -t thlntfs 执行一致性修复与脏日志清理）
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    /// 在系统原生「磁盘工具」中打开以进行底层的分区急救或格式化（符合 App Sandbox 规范）
+    public func openSystemDiskUtility() {
+        let appURL = URL(fileURLWithPath: "/System/Applications/Utilities/Disk Utility.app")
+        NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+    }
+
+    /// 真实重命名卷标（沙盒环境下先获取用户选定卷根目录授权并通过 FSKit VFS 属性透传；绝不先改 UI 演戏）
+    public func renameVolume(partition: DiskPartition, newLabel: String) async -> Bool {
+        let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
+            lastErrorMessage = "不支持重命名内置磁盘或无效名称"
+            return false
+        }
+        guard let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
+            lastErrorMessage = "请先确保磁盘卷处于已挂载状态后再重命名"
+            return false
+        }
+
+        isOperating = true
+        lastErrorMessage = nil
+        operationLogs = [L10n.tr("op_log_updating_label", partition.bsdName, label)]
+
+        defer { isOperating = false }
+
+        if SystemDiskScanner.isSandboxed {
+            guard let scopedURL = resolveOrRequestDirectoryAccess(
+                mountPoint: mountPoint,
+                promptMessage: L10n.text(
+                    "请点击下方按钮授予“\(mountPoint)”目录的写入权限，以应用新卷标名称。",
+                    en: "Grant access to \"\(mountPoint)\" so THLNTFS can update the volume label.",
+                    isChinese: true
+                )
+            ) else {
+                lastErrorMessage = "未获取目录写入权限，已取消重命名"
+                isOperationSuccessful = false
+                return false
+            }
+
+            let didStart = scopedURL.startAccessingSecurityScopedResource()
+            defer {
+                if didStart { scopedURL.stopAccessingSecurityScopedResource() }
+            }
+
+            do {
+                var targetURL = scopedURL
+                var rv = URLResourceValues()
+                rv.volumeName = label
+                try targetURL.setResourceValues(rv)
+                isOperationSuccessful = true
+                return true
+            } catch {
+                lastErrorMessage = error.localizedDescription
+                isOperationSuccessful = false
+                return false
+            }
+        }
+
+        let bsd = partition.bsdName
+        let res = await Task.detached(priority: .userInitiated) {
+            SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["rename", bsd, label])
+        }.value
+
+        let lines = res.output.split(whereSeparator: \.isNewline).map(String.init)
+        operationLogs.append(contentsOf: lines)
+
+        let ok = res.status == 0
+        if !ok {
+            let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastErrorMessage = errText.isEmpty ? "rename 退出码 \(res.status)" : errText
+        }
+        isOperationSuccessful = ok
+        return ok
+    }
+
+    /// 真实写入或移除磁盘根目录 `.metadata_never_index`，沙盒下需先经过 `NSOpenPanel` 目录授权，失败如实返回 `false`
+    public func toggleSpotlight(partition: DiskPartition, disable: Bool) -> Bool {
+        guard !partition.isInternal, let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
+            lastErrorMessage = "磁盘未挂载，无法修改 Spotlight 索引状态"
+            return false
+        }
+
+        lastErrorMessage = nil
+        let targetDirURL: URL
+        var didStartAccess = false
+
+        if SystemDiskScanner.isSandboxed {
+            guard let scoped = resolveOrRequestDirectoryAccess(
+                mountPoint: mountPoint,
+                promptMessage: L10n.text(
+                    "请授权访问“\(mountPoint)”以\(disable ? "创建" : "移除") .metadata_never_index 控制文件。",
+                    en: "Grant access to \"\(mountPoint)\" to \(disable ? "create" : "remove") .metadata_never_index.",
+                    isChinese: true
+                )
+            ) else {
+                lastErrorMessage = "未授予卷根目录权限，Spotlight 设置未生效"
+                return false
+            }
+            didStartAccess = scoped.startAccessingSecurityScopedResource()
+            targetDirURL = scoped
+        } else {
+            targetDirURL = URL(fileURLWithPath: mountPoint)
+        }
+
+        defer {
+            if didStartAccess { targetDirURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let indexFile = targetDirURL.appendingPathComponent(".metadata_never_index")
+        do {
+            if disable {
+                try Data().write(to: indexFile, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: indexFile.path) {
+                try FileManager.default.removeItem(at: indexFile)
+            }
+            return true
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// 非沙盒模式下执行真实文件系统修复（`fsck_fskit`）
     public func verifyAndRepair(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
             lastErrorMessage = "拒绝操作无效或内置系统分区: \(partition.bsdName)"
+            return false
+        }
+        if SystemDiskScanner.isSandboxed {
+            lastErrorMessage = "App Sandbox 模式下请使用系统「磁盘工具」执行急救验证与修复。"
+            openSystemDiskUtility()
             return false
         }
 
@@ -67,9 +198,7 @@ public final class DiskOperationController: ObservableObject {
             SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["repairVolume", bsd])
         }.value
 
-        let lines = res.output
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
+        let lines = res.output.split(whereSeparator: \.isNewline).map(String.init)
         operationLogs.append(contentsOf: lines)
         operationProgress = 1.0
 
@@ -85,7 +214,7 @@ public final class DiskOperationController: ObservableObject {
         return isOperationSuccessful
     }
 
-    /// 执行真实抹掉并格式化为目标文件系统（NTFS 使用原生 FSKit newfs_fskit -t thlntfs）
+    /// 非沙盒模式下执行真实抹掉并格式化（`newfs_fskit`）
     public func eraseAsNTFS(
         partition: DiskPartition,
         newLabel: String,
@@ -95,6 +224,11 @@ public final class DiskOperationController: ObservableObject {
     ) async -> Bool {
         guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
             lastErrorMessage = "拒绝抹掉无效或内置系统分区: \(partition.bsdName)"
+            return false
+        }
+        if SystemDiskScanner.isSandboxed {
+            lastErrorMessage = "App Sandbox 模式下请使用系统「磁盘工具」执行抹掉与格式化。"
+            openSystemDiskUtility()
             return false
         }
 
@@ -159,9 +293,7 @@ public final class DiskOperationController: ObservableObject {
             )
         }.value
 
-        let lines = res.output
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
+        let lines = res.output.split(whereSeparator: \.isNewline).map(String.init)
         operationLogs.append(contentsOf: lines)
         operationProgress = 1.0
 
@@ -177,47 +309,6 @@ public final class DiskOperationController: ObservableObject {
         return isOperationSuccessful
     }
 
-    /// 真实重命名卷标（若经由 THLNTFS 挂载，将透传至 Rust set_volume_label_io）
-    public func renameVolume(partition: DiskPartition, newLabel: String) async -> Bool {
-        let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
-            return false
-        }
-        isOperating = true
-        lastErrorMessage = nil
-        operationLogs = [L10n.tr("op_log_updating_label", partition.bsdName, label)]
-
-        let bsd = partition.bsdName
-        let res = await Task.detached(priority: .userInitiated) {
-            SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["rename", bsd, label])
-        }.value
-
-        let lines = res.output
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
-        operationLogs.append(contentsOf: lines)
-
-        let ok = res.status == 0
-        if !ok {
-            let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            lastErrorMessage = errText.isEmpty ? "rename 退出码 \(res.status)" : errText
-        }
-        isOperationSuccessful = ok
-        isOperating = false
-        return ok
-    }
-
-    /// 设置 Spotlight 禁用标记
-    public func toggleSpotlight(partition: DiskPartition, disable: Bool) {
-        guard let mountPoint = partition.mountPoint, !mountPoint.isEmpty else { return }
-        let indexFile = URL(fileURLWithPath: mountPoint).appendingPathComponent(".metadata_never_index")
-        if disable {
-            try? "".write(to: indexFile, atomically: true, encoding: .utf8)
-        } else {
-            try? FileManager.default.removeItem(at: indexFile)
-        }
-    }
-
     public func reset() {
         isOperating = false
         currentOperationName = ""
@@ -225,5 +316,43 @@ public final class DiskOperationController: ObservableObject {
         operationLogs = []
         lastErrorMessage = nil
         isOperationSuccessful = false
+    }
+
+    // MARK: - App Sandbox Security-Scoped Bookmark 管理
+
+    private func resolveOrRequestDirectoryAccess(mountPoint: String, promptMessage: String) -> URL? {
+        let key = "thlntfs.bookmark.\(mountPoint)"
+        if let bookmarkData = defaults.data(forKey: key) {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ), resolved.path == mountPoint {
+                if isStale, let fresh = try? resolved.bookmarkData(options: [.withSecurityScope]) {
+                    defaults.set(fresh, forKey: key)
+                }
+                return resolved
+            }
+        }
+
+        let panel = NSOpenPanel()
+        panel.title = L10n.appName()
+        panel.message = promptMessage
+        panel.prompt = "授权访问"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.directoryURL = URL(fileURLWithPath: mountPoint)
+
+        guard panel.runModal() == .OK, let selected = panel.url else {
+            return nil
+        }
+        if let data = try? selected.bookmarkData(options: [.withSecurityScope]) {
+            defaults.set(data, forKey: key)
+        }
+        return selected
     }
 }

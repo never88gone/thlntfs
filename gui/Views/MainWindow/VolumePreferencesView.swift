@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// 卷级别的个性化偏好设置卡片（自动挂载、只读模式、Spotlight 索引控制与所有权权限）
+/// 卷真实控制与 FSKit 挂载策略展示卡片（仅保留真实可用控制与客观策略，无虚假开关）
 public struct VolumePreferencesView: View {
     @Binding public var partition: DiskPartition
-    public var onSpotlightToggled: ((Bool) -> Void)?
+    public var onSpotlightToggled: ((Bool) -> Bool)?
     @Environment(\.locale) private var locale
 
     private var isChinese: Bool {
@@ -12,7 +12,7 @@ public struct VolumePreferencesView: View {
 
     public init(
         partition: Binding<DiskPartition>,
-        onSpotlightToggled: ((Bool) -> Void)? = nil
+        onSpotlightToggled: ((Bool) -> Bool)? = nil
     ) {
         self._partition = partition
         self.onSpotlightToggled = onSpotlightToggled
@@ -20,46 +20,50 @@ public struct VolumePreferencesView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(L10n.tr("pref_card_title", isChinese: isChinese), systemImage: "slider.horizontal.3")
+            Label(isChinese ? "卷管理与系统策略" : "Volume Control & Policies", systemImage: "slider.horizontal.3")
                 .font(.system(size: 13, weight: .semibold))
 
             VStack(spacing: 8) {
                 toggleCard(
-                    icon: "bolt.badge.automatic.fill",
-                    title: L10n.tr("pref_auto_mount", isChinese: isChinese),
-                    subtitle: L10n.tr("pref_auto_mount_sub", isChinese: isChinese),
-                    isOn: $partition.autoMountEnabled,
-                    isDisabled: partition.isInternal
-                )
-
-                toggleCard(
-                    icon: "lock.fill",
-                    title: L10n.tr("pref_readonly_mode", isChinese: isChinese),
-                    subtitle: L10n.tr("pref_readonly_mode_sub", isChinese: isChinese),
-                    isOn: $partition.isReadOnly,
-                    isDisabled: partition.isInternal
-                )
-
-                toggleCard(
                     icon: "magnifyingglass.circle.fill",
-                    title: L10n.tr("pref_spotlight_index", isChinese: isChinese),
-                    subtitle: L10n.tr("pref_spotlight_index_sub", isChinese: isChinese),
+                    title: isChinese ? "停用此卷的 Spotlight 索引" : "Disable Spotlight Indexing on Volume",
+                    subtitle: isChinese
+                        ? "在磁盘根目录写入或移除 .metadata_never_index（沙盒模式下首次需授权该卷目录）"
+                        : "Creates or removes .metadata_never_index at the volume root (requires folder grant in Sandbox)",
                     isOn: Binding(
                         get: { partition.spotlightDisabled },
-                        set: { newValue in
-                            partition.spotlightDisabled = newValue
-                            onSpotlightToggled?(newValue)
+                        set: { desired in
+                            let applied = onSpotlightToggled?(desired) ?? false
+                            if applied {
+                                partition.spotlightDisabled = desired
+                            }
                         }
                     ),
-                    isDisabled: partition.isInternal || !partition.isMounted
+                    isDisabled: partition.isInternal || !partition.isMounted || partition.isReadOnly
                 )
 
-                toggleCard(
+                policyRow(
                     icon: "person.crop.circle.badge.checkmark",
                     title: L10n.tr("pref_ignore_ownership", isChinese: isChinese),
-                    subtitle: L10n.tr("pref_ignore_ownership_sub", isChinese: isChinese),
-                    isOn: $partition.ignoreOwnership,
-                    isDisabled: partition.isInternal
+                    subtitle: isChinese
+                        ? "由 FSVolumeAlwaysIgnoreOwnership 策略控制，挂载 NTFS 卷时自动匹配当前登录用户权限"
+                        : "Enforced by FSKit volume policy (FSVolumeAlwaysIgnoreOwnership) for seamless user access",
+                    badge: partition.fileSystem.isNTFS
+                        ? (isChinese ? "已强制启用" : "Always Active")
+                        : (isChinese ? "由系统管理" : "System Managed"),
+                    badgeColor: Color.ntfsGreen
+                )
+
+                policyRow(
+                    icon: "lock.shield.fill",
+                    title: isChinese ? "当前文件系统挂载模式" : "Active Filesystem Mode",
+                    subtitle: isChinese
+                        ? (partition.isReadOnly ? "当前处于只读保护状态，无法执行文件写入或改名" : "已按原生用户态读/写模式接入，支持新建、修改、删除与同步落盘")
+                        : (partition.isReadOnly ? "Mounted read-only; writes and renames are protected" : "Mounted read/write via user-space engine with full sync"),
+                    badge: partition.isMounted
+                        ? (partition.isReadOnly ? (isChinese ? "只读" : "Read-Only") : (isChinese ? "读/写" : "Read/Write"))
+                        : (isChinese ? "未挂载" : "Unmounted"),
+                    badgeColor: partition.isReadOnly ? Color.ntfsOrange : Color.ntfsBlue
                 )
             }
         }
@@ -98,6 +102,47 @@ public struct VolumePreferencesView: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(isDisabled)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.ntfsSecondaryBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func policyRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        badgeColor: Color
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(badgeColor.opacity(0.12))
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .foregroundColor(badgeColor)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            Text(badge)
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(badgeColor.opacity(0.12))
+                .foregroundColor(badgeColor)
+                .clipShape(Capsule())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

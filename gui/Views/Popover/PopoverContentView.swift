@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// 菜单栏弹出卡片主视图（2.0 纯沙箱 + FSKit 架构）。
+/// 菜单栏弹出卡片主视图（纯 App Sandbox + FSKit 真实操作架构）。
 public struct PopoverContentView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var driveScanner: NTFSDriveScanner
@@ -87,6 +87,11 @@ public struct PopoverContentView: View {
                             await extensionManager.refreshStatus()
                             if !extensionManager.isReady {
                                 extensionManager.openSystemExtensionSettings()
+                                return
+                            }
+                            if SystemDiskScanner.isSandboxed {
+                                let appURL = URL(fileURLWithPath: "/System/Applications/Utilities/Disk Utility.app")
+                                _ = try? await NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
                                 return
                             }
                             _ = await driveScanner.mountReadWrite(drive: drive)

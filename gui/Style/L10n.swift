@@ -277,11 +277,11 @@ public enum L10n {
 
     // MARK: - 菜单栏卡片空状态与设备列表
     public static func emptyStateTitle(isChinese: Bool) -> String {
-        string("empty_state_title", isChinese: isChinese, default: isChinese ? "未连接 NTFS / ext 磁盘" : "No NTFS / ext drives connected")
+        string("empty_state_title", isChinese: isChinese, default: isChinese ? "未连接 NTFS 磁盘" : "No NTFS drives connected")
     }
 
     public static func emptyStateSubtitle(isChinese: Bool) -> String {
-        string("empty_state_subtitle", isChinese: isChinese, default: isChinese ? "连接 NTFS 或 ext 磁盘以开始使用" : "Connect an NTFS or ext drive to\nget started")
+        string("empty_state_subtitle", isChinese: isChinese, default: isChinese ? "连接 NTFS 磁盘以开始使用" : "Connect an NTFS drive to\nget started")
     }
 
     public static func otherAvailableDevices(isChinese: Bool) -> String {

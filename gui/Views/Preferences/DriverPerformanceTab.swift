@@ -1,11 +1,8 @@
 import SwiftUI
 
-/// 偏好设置 - 驱动引擎与 I/O 缓存参数选项卡（2.0 FSKit + rust-fs-ntfs 架构）。
+/// 偏好设置 - 真实引擎架构与运行时安全策略（仅展示实际生效参数，不含无效空开关）
 public struct DriverPerformanceTab: View {
     @ObservedObject public var settings: Settings
-    @State private var selectedProfile: String = "fskit-rust"
-    @State private var cacheSizeIndex: Int = 1
-    @State private var syncOnUnmountEnabled: Bool = true
     @Environment(\.locale) private var locale
 
     private var isChinese: Bool {
@@ -20,94 +17,56 @@ public struct DriverPerformanceTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 settingGroup(
-                    title: isChinese ? "核心文件系统引擎" : "Core Filesystem Engine",
+                    title: isChinese ? "当前生效的文件系统引擎" : "Active Filesystem Engine",
                     icon: "cpu"
                 ) {
                     VStack(spacing: 8) {
-                        driverOptionCard(
-                            id: "fskit-rust",
-                            name: isChinese ? "FSKit + rust-fs-ntfs (纯 Rust 引擎)" : "FSKit + rust-fs-ntfs (Pure Rust Engine)",
+                        policyCard(
+                            icon: "checkmark.seal.fill",
+                            iconColor: Color.ntfsBlue,
+                            name: isChinese ? "Apple FSKit + rust-fs-ntfs (纯 Rust 引擎)" : "Apple FSKit + rust-fs-ntfs (Pure Rust)",
                             desc: isChinese
-                                ? "基于 Apple 原生用户态文件系统框架运行，内存安全且支持 B-Tree 索引与实时日志回放。"
-                                : "Runs inside Apple's native user-space FSKit sandbox with memory-safe B-Tree and journal support.",
-                            badge: isChinese ? "默认推荐" : "Recommended"
+                                ? "完全运行在受控 App Sandbox 用户态空间，原生支持 MFT 解析、$INDEX_ALLOCATION B-Tree 索引与大文件动态扩展。"
+                                : "Runs strictly inside App Sandbox user space with MFT parsing, B-Tree index updates, and dynamic data-run expansion.",
+                            badge: isChinese ? "当前运行" : "Active"
                         )
 
-                        driverOptionCard(
-                            id: "readonly-safe",
-                            name: isChinese ? "安全只读保护策略" : "Safe Read-Only Fallback",
+                        policyCard(
+                            icon: "shield.lefthalf.filled",
+                            iconColor: Color.ntfsGreen,
+                            name: isChinese ? "$LogFile 安全回放与保护回退" : "Safe $LogFile Replay & Read-Only Fallback",
                             desc: isChinese
-                                ? "检测到 Windows 快速启动休眠或脏位标志时，保留安全只读访问以避免破坏源卷。"
-                                : "Preserves read-only protection when Windows Fast Startup hibernation or dirty flags are detected.",
-                            badge: isChinese ? "数据保护" : "Safe Guard"
+                                ? "挂载时自动尝试安全的 $LogFile 日志回放；若检测到休眠锁或严重元数据不一致，自动保护性只读降级防止损坏源卷。"
+                                : "Replays clean $LogFile entries on mount and falls back to read-only protection if Windows hibernation locks are active.",
+                            badge: isChinese ? "始终启用" : "Enforced"
                         )
                     }
                 }
 
                 settingGroup(
-                    title: isChinese ? "块缓存与刷新策略" : "Block Cache & Sync Strategy",
+                    title: isChinese ? "内置块缓存与持久化保证" : "Block Cache & Persistence Guarantees",
                     icon: "speedometer"
                 ) {
                     VStack(spacing: 10) {
-                        HStack {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.ntfsTeal.opacity(0.12))
-                                    .frame(width: 32, height: 32)
-                                Image(systemName: "square.stack.3d.down.right.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(Color.ntfsTeal)
-                            }
+                        metricRow(
+                            icon: "square.stack.3d.down.right.fill",
+                            color: Color.ntfsTeal,
+                            title: isChinese ? "用户态 LRU 块缓存容量" : "User-Space LRU Block Cache",
+                            subtitle: isChinese
+                                ? "当前引擎固定分配 2,048 个块缓存槽位（约 8 MiB）以兼顾随机读写命中率与低内存占用"
+                                : "Engine allocates 2,048 block cache slots (~8 MiB) balancing random I/O locality with low footprint",
+                            value: "8 MiB"
+                        )
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(isChinese ? "LRU 块缓存容量" : "LRU Block Cache Capacity")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                Text(isChinese ? "控制用户态块读取与元数据 MFT 缓存占用上限" : "Controls upper bound for user-space block and MFT metadata cache")
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(.secondary)
-                            }
-
-                            Spacer()
-
-                            Picker("", selection: $cacheSizeIndex) {
-                                Text("8 MB (轻量)").tag(0)
-                                Text("16 MB (均衡)").tag(1)
-                                Text("32 MB (高性能)").tag(2)
-                            }
-                            .pickerStyle(.menu)
-                            .frame(width: 170)
-                        }
-                        .padding(10)
-                        .background(Color.ntfsSecondaryBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        HStack(alignment: .center, spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.ntfsGreen.opacity(0.12))
-                                    .frame(width: 32, height: 32)
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 15))
-                                    .foregroundColor(Color.ntfsGreen)
-                            }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(isChinese ? "卸载前强制全量落盘" : "Flush Writes Before Unmount")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                Text(isChinese ? "在 FSKit deactivateVolume 期间强制刷新所有脏块，保障拔盘数据完整" : "Flushes all pending metadata and file blocks during FSKit deactivateVolume")
-                                    .font(.system(size: 10.5))
-                                    .foregroundColor(.secondary)
-                            }
-
-                            Spacer()
-
-                            Toggle("", isOn: $syncOnUnmountEnabled)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                        }
-                        .padding(10)
-                        .background(Color.ntfsSecondaryBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        metricRow(
+                            icon: "bolt.fill",
+                            color: Color.ntfsGreen,
+                            title: isChinese ? "元数据修改与卸载强制同步" : "Sync on Metadata Mutation & Unmount",
+                            subtitle: isChinese
+                                ? "删除、重命名与安全卸载期间强制将脏块和日志刷回物理扇区，保障数据持久化"
+                                : "Flushes dirty blocks to physical sectors during remove, rename, and unmount",
+                            value: isChinese ? "始终开启" : "Always On"
+                        )
                     }
                 }
             }
@@ -134,43 +93,70 @@ public struct DriverPerformanceTab: View {
         }
     }
 
-    private func driverOptionCard(id: String, name: String, desc: String, badge: String) -> some View {
-        Button(action: { selectedProfile = id }) {
-            HStack(spacing: 12) {
-                Image(systemName: selectedProfile == id ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 16))
-                    .foregroundColor(selectedProfile == id ? Color.ntfsBlue : .secondary)
+    private func policyCard(icon: String, iconColor: Color, name: String, desc: String, badge: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16))
+                .foregroundColor(iconColor)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(name)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.primary)
 
-                        Text(badge)
-                            .font(.system(size: 10, weight: .bold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(selectedProfile == id ? Color.ntfsBlue.opacity(0.15) : Color.ntfsBadgeBackground)
-                            .foregroundColor(selectedProfile == id ? Color.ntfsBlue : .secondary)
-                            .clipShape(Capsule())
-                    }
-
-                    Text(desc)
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
+                    Text(badge)
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(iconColor.opacity(0.14))
+                        .foregroundColor(iconColor)
+                        .clipShape(Capsule())
                 }
 
-                Spacer()
+                Text(desc)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
             }
-            .padding(10)
-            .background(Color.ntfsSecondaryBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(selectedProfile == id ? Color.ntfsBlue.opacity(0.4) : Color.clear, lineWidth: 1)
-            )
+
+            Spacer()
         }
-        .buttonStyle(.plain)
+        .padding(10)
+        .background(Color.ntfsSecondaryBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func metricRow(icon: String, color: Color, title: String, subtitle: String, value: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(color.opacity(0.12))
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .foregroundColor(color)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(color.opacity(0.12))
+                .foregroundColor(color)
+                .clipShape(Capsule())
+        }
+        .padding(10)
+        .background(Color.ntfsSecondaryBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

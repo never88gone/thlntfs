@@ -1,18 +1,17 @@
 import SwiftUI
 
-/// Paragon 风格主窗口右侧卷详细信息与操作中心
+/// 主窗口右侧卷详细信息与真实操作中心
 public struct VolumeDetailView: View {
     @Binding public var partition: DiskPartition
     @ObservedObject public var diskOpController: DiskOperationController
-    @ObservedObject public var startupManager: StartupDiskManager
     public var onMount: () -> Void
     public var onUnmount: () -> Void
     public var onOpenFinder: () -> Void
+    public var onRefresh: () -> Void
 
     @State private var showingEraseSheet: Bool = false
     @State private var showingVerifySheet: Bool = false
     @State private var showingRenameSheet: Bool = false
-    @State private var showingStartupSheet: Bool = false
     @Environment(\.locale) private var locale
 
     private var isChinese: Bool {
@@ -23,59 +22,63 @@ public struct VolumeDetailView: View {
     public init(
         partition: Binding<DiskPartition>,
         diskOpController: DiskOperationController,
-        startupManager: StartupDiskManager? = nil,
         onMount: @escaping () -> Void = {},
         onUnmount: @escaping () -> Void = {},
-        onOpenFinder: @escaping () -> Void = {}
+        onOpenFinder: @escaping () -> Void = {},
+        onRefresh: @escaping () -> Void = {}
     ) {
         self._partition = partition
         self.diskOpController = diskOpController
-        self.startupManager = startupManager ?? StartupDiskManager()
         self.onMount = onMount
         self.onUnmount = onUnmount
         self.onOpenFinder = onOpenFinder
+        self.onRefresh = onRefresh
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // 顶部大 Header 区域
                 headerCard
 
-                // 脏日志警告条
-                if partition.isDirty {
+                if partition.mountedByAppleReadOnlyNTFS {
+                    systemReadOnlyGuideBanner
+                } else if partition.isDirty {
                     dirtyWarningBanner
                 }
 
-                // 核心操作栏
+                if let opError = diskOpController.lastErrorMessage, !opError.isEmpty {
+                    operationErrorBanner(opError)
+                }
+
                 VolumeActionBarView(
                     partition: partition,
-                    isBootable: startupManager.isBootable(partition: partition),
                     onMount: onMount,
                     onUnmount: onUnmount,
                     onOpenFinder: onOpenFinder,
+                    onOpenDiskUtility: { diskOpController.openSystemDiskUtility() },
                     onVerifyRepair: { showingVerifySheet = true },
-                    onErase: { showingEraseSheet = true },
-                    onSetStartupDisk: { showingStartupSheet = true }
+                    onErase: { showingEraseSheet = true }
                 )
 
-                // 物理磁盘全盘分区拓扑分布
                 PartitionMapVisualizerView(partition: partition)
 
-                // 存储容量分配卡片
                 VolumeCapacityChartView(partition: partition)
 
-                // 实时传输吞吐量仪表波形
-                ThroughputVisualizerView(isMounted: partition.isMounted)
+                ThroughputVisualizerView(
+                    bsdName: partition.bsdName,
+                    isMounted: partition.isMounted
+                )
 
-                // 详细属性与硬件参数卡片
                 VolumeAttributesView(partition: partition)
 
-                // 卷级偏好选项卡片
                 VolumePreferencesView(
                     partition: $partition,
-                    onSpotlightToggled: { disabled in
-                        diskOpController.toggleSpotlight(partition: partition, disable: disabled)
+                    onSpotlightToggled: { disableRequest in
+                        let succeeded = diskOpController.toggleSpotlight(partition: partition, disable: disableRequest)
+                        if succeeded {
+                            partition.spotlightDisabled = disableRequest
+                        }
+                        return succeeded
                     }
                 )
             }
@@ -101,19 +104,16 @@ public struct VolumeDetailView: View {
                 partition: partition,
                 diskOpController: diskOpController,
                 onRenameConfirmed: { newName in
-                    partition.label = newName
+                    let targetPartition = partition
                     Task {
-                        _ = await diskOpController.renameVolume(partition: partition, newLabel: newName)
+                        let ok = await diskOpController.renameVolume(partition: targetPartition, newLabel: newName)
+                        if ok {
+                            partition.label = newName
+                            onRefresh()
+                        }
                     }
                 },
                 onDismiss: { showingRenameSheet = false }
-            )
-        }
-        .sheet(isPresented: $showingStartupSheet) {
-            StartupDiskSheet(
-                partition: partition,
-                startupManager: startupManager,
-                onDismiss: { showingStartupSheet = false }
             )
         }
     }
@@ -146,7 +146,7 @@ public struct VolumeDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .help(L10n.tr("rename_tooltip", isChinese: isChinese))
-                    .disabled(partition.isInternal)
+                    .disabled(partition.isInternal || !partition.isMounted || partition.isReadOnly)
                 }
 
                 HStack(spacing: 8) {
@@ -179,7 +179,6 @@ public struct VolumeDetailView: View {
 
             Spacer()
 
-            // 挂载状态胶囊
             HStack(spacing: 6) {
                 Circle()
                     .fill(statusDotColor)
@@ -201,6 +200,32 @@ public struct VolumeDetailView: View {
         .ntfsCardStyle(cornerRadius: 14, padding: 0)
     }
 
+    private var systemReadOnlyGuideBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock.shield.fill")
+                .foregroundColor(Color.ntfsOrange)
+                .font(.system(size: 20))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isChinese ? "当前正由 macOS 原生只读驱动装载" : "Mounted by macOS Built-in Read-Only Driver")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(isChinese
+                     ? "若您在启用 THLNTFS 扩展前已接入该磁盘，请点击下方「卸载」并重新拔插，系统将自动切换至 THLNTFS 沙箱读写模式。"
+                     : "If connected before enabling the THLNTFS extension, click Unmount and reconnect the drive to mount read/write natively.")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.ntfsOrange.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.ntfsOrange.opacity(0.35), lineWidth: 1)
+        )
+    }
+
     private var dirtyWarningBanner: some View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -217,13 +242,12 @@ public struct VolumeDetailView: View {
 
             Spacer()
 
-            Button(L10n.tr("verify_and_repair", isChinese: isChinese)) {
-                showingVerifySheet = true
+            Button(isChinese ? "打开磁盘工具" : "Disk Utility") {
+                diskOpController.openSystemDiskUtility()
             }
             .buttonStyle(.borderedProminent)
             .tint(Color.ntfsBlue)
             .controlSize(.small)
-            .shadow(color: Color.ntfsBlue.opacity(0.2), radius: 3, x: 0, y: 1)
         }
         .padding(14)
         .background(Color.ntfsYellow.opacity(0.12))
@@ -232,6 +256,25 @@ public struct VolumeDetailView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.ntfsYellow.opacity(0.35), lineWidth: 1)
         )
+    }
+
+    private func operationErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundColor(Color.ntfsRed)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundColor(.primary)
+            Spacer()
+            Button(isChinese ? "关闭" : "Dismiss") {
+                diskOpController.lastErrorMessage = nil
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(Color.ntfsRed.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var iconName: String {

@@ -226,4 +226,116 @@ final class UnifiedConfigAndVersionTests: XCTestCase {
         XCTAssertFalse(SystemDiskScanner.isNTFS(diskutilInfo: thlntfsDiskutilMistypedAsExFAT, statfsType: "exfat"))
         XCTAssertFalse(SystemDiskScanner.isNTFS(diskutilInfo: thlntfsDiskutilMistypedAsExFAT, statfsType: nil))
     }
+
+    func testRealIOKitThroughputCalculation() {
+        let prev = DiskIOStatsSnapshot(bsdName: "disk76", bytesRead: 10_485_760, bytesWritten: 5_242_880, timestamp: 100.0)
+        let idle = DiskIOStatsSnapshot(bsdName: "disk76", bytesRead: 10_485_760, bytesWritten: 5_242_880, timestamp: 101.0)
+        let idleRate = DiskIOStatsReader.calculateRate(previous: prev, current: idle)
+        XCTAssertEqual(idleRate.readMBPerSec, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(idleRate.writeMBPerSec, 0.0, accuracy: 0.0001)
+        XCTAssertFalse(idleRate.isActive)
+
+        let active = DiskIOStatsSnapshot(bsdName: "disk76", bytesRead: 31_457_280, bytesWritten: 15_728_640, timestamp: 102.0)
+        let activeRate = DiskIOStatsReader.calculateRate(previous: prev, current: active)
+        XCTAssertEqual(activeRate.readMBPerSec, 10.0, accuracy: 0.01)
+        XCTAssertEqual(activeRate.writeMBPerSec, 5.0, accuracy: 0.01)
+        XCTAssertTrue(activeRate.isActive)
+        XCTAssertEqual(DiskIOStatsReader.candidateBSDNames(for: "disk76s1"), ["disk76s1", "disk76"])
+    }
+
+    func testNativeScanReportsRealInternalDiskWithoutMocks() throws {
+        let parts = SystemDiskScanner.performNativeScan()
+        let root = try XCTUnwrap(parts.first(where: { $0.isInternal }))
+        XCTAssertEqual(root.mountPoint, "/")
+        XCTAssertGreaterThan(root.totalBytes, 0)
+        XCTAssertNotEqual(root.uuid, "INTERNAL-SYSTEM-ROOT")
+        XCTAssertNotEqual(root.uuid, "4A09-91B2-CC41-9981")
+        XCTAssertFalse(root.siblingPartitions.isEmpty)
+        XCTAssertNotNil(DiskIOStatsReader.sample(bsdName: root.bsdName))
+    }
+
+    func testPrivacyManifestEmbeddedInAppAndExtension() throws {
+        let appPrivacy = Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
+        XCTAssertNotNil(appPrivacy)
+        let extPrivacy = Bundle.main.builtInPlugInsURL?
+            .deletingLastPathComponent()
+            .appendingPathComponent("Extensions/THLNTFSFileSystem.appex/Contents/Resources/PrivacyInfo.xcprivacy")
+        let extURL = try XCTUnwrap(extPrivacy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extURL.path))
+    }
+
+    @MainActor
+    func testAutoMountBaselineDoesNotOpenFinderOnFirstScanAndRespectsToggle() {
+        final class SpyWorkspace: WorkspaceOpening {
+            var openedPaths: [String] = []
+            func openPathInFinder(_ path: String) -> Bool {
+                openedPaths.append(path)
+                return true
+            }
+        }
+
+        let spy = SpyWorkspace()
+        let opener = FinderOpener(workspace: spy)
+        let manager = AutoMountManager(isAutoMountEnabled: true)
+
+        let existingDrive = Drive(
+            identifier: "disk76s1",
+            fsType: "thlntfs",
+            label: "Win10",
+            size: "62 GB",
+            mountPoint: "/Volumes/Win10"
+        )
+
+        // 首轮扫描仅建立已挂载基准，不自动弹窗或打开访达
+        manager.handleDiscoveredDrives(
+            drives: [existingDrive],
+            openFinderOnMount: true,
+            notificationsEnabled: false,
+            finderOpener: opener
+        )
+        XCTAssertTrue(spy.openedPaths.isEmpty)
+
+        let newlyArrived = Drive(
+            identifier: "disk99s1",
+            fsType: "thlntfs",
+            label: "NewNTFS",
+            size: "128 GB",
+            mountPoint: "/Volumes/NewNTFS"
+        )
+
+        // 关闭自动触发开关时，新盘到达不自动打开访达
+        manager.isAutoMountEnabled = false
+        manager.handleDiscoveredDrives(
+            drives: [existingDrive, newlyArrived],
+            openFinderOnMount: true,
+            notificationsEnabled: false,
+            finderOpener: opener
+        )
+        XCTAssertTrue(spy.openedPaths.isEmpty)
+
+        // 将 disk99s1 移除后再开启开关并接入，应精确触发一次访达打开
+        manager.handleDiscoveredDrives(
+            drives: [existingDrive],
+            openFinderOnMount: true,
+            notificationsEnabled: false,
+            finderOpener: opener
+        )
+        manager.isAutoMountEnabled = true
+        manager.handleDiscoveredDrives(
+            drives: [existingDrive, newlyArrived],
+            openFinderOnMount: true,
+            notificationsEnabled: false,
+            finderOpener: opener
+        )
+        XCTAssertEqual(spy.openedPaths, ["/Volumes/NewNTFS"])
+
+        // 连续扫描同一已处理卷不再重复触发
+        manager.handleDiscoveredDrives(
+            drives: [existingDrive, newlyArrived],
+            openFinderOnMount: true,
+            notificationsEnabled: false,
+            finderOpener: opener
+        )
+        XCTAssertEqual(spy.openedPaths, ["/Volumes/NewNTFS"])
+    }
 }

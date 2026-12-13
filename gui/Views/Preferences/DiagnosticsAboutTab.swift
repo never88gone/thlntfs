@@ -154,7 +154,7 @@ public struct DiagnosticsAboutTab: View {
 
                 settingGroup(title: L10n.tr("third_party_group_title", isChinese: isChinese), icon: "shippingbox.fill") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(isChinese ? "THLNTFS 2.0 引擎仅包含以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件：" : "THLNTFS 2.0 integrates the following permissive (Apache-2.0 / MIT) Rust libraries:")
+                        Text(isChinese ? "THLNTFS 引擎仅包含以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件：" : "THLNTFS integrates the following permissive (Apache-2.0 / MIT) Rust libraries:")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

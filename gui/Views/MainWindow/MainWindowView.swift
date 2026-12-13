@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// 独立主管理窗口界面（2.0 纯沙箱 + FSKit 架构）。
+/// 独立主管理窗口界面（纯 App Sandbox + FSKit 真实硬件探测与控制）。
 public struct MainWindowView: View {
     @ObservedObject public var appState: AppState
     @ObservedObject public var driveScanner: NTFSDriveScanner
     @ObservedObject public var extensionManager: FSKitExtensionManager
     @ObservedObject public var diskOpController: DiskOperationController
-    @ObservedObject public var startupManager: StartupDiskManager
     @ObservedObject public var settings: Settings
     public var finderOpener: FinderOpener
 
@@ -20,7 +19,6 @@ public struct MainWindowView: View {
         driveScanner: NTFSDriveScanner,
         extensionManager: FSKitExtensionManager,
         diskOpController: DiskOperationController? = nil,
-        startupManager: StartupDiskManager? = nil,
         settings: Settings,
         finderOpener: FinderOpener? = nil
     ) {
@@ -28,7 +26,6 @@ public struct MainWindowView: View {
         self.driveScanner = driveScanner
         self.extensionManager = extensionManager
         self.diskOpController = diskOpController ?? DiskOperationController()
-        self.startupManager = startupManager ?? StartupDiskManager()
         self.settings = settings
         self.finderOpener = finderOpener ?? FinderOpener()
     }
@@ -41,10 +38,7 @@ public struct MainWindowView: View {
                 isExtensionEnabled: extensionManager.isReady,
                 onRefresh: {
                     Task {
-                        await extensionManager.refreshStatus()
-                        _ = await systemScanner.scan()
-                        await driveScanner.refresh()
-                        syncPartitions()
+                        await refreshAll()
                     }
                 }
             )
@@ -71,7 +65,6 @@ public struct MainWindowView: View {
                     VolumeDetailView(
                         partition: $partitions[selectedIndex],
                         diskOpController: diskOpController,
-                        startupManager: startupManager,
                         onMount: {
                             handleMount(partition: partitions[selectedIndex])
                         },
@@ -80,6 +73,9 @@ public struct MainWindowView: View {
                         },
                         onOpenFinder: {
                             handleOpenFinder(partition: partitions[selectedIndex])
+                        },
+                        onRefresh: {
+                            Task { await refreshAll() }
                         }
                     )
                 } else {
@@ -90,10 +86,7 @@ public struct MainWindowView: View {
         .frame(minWidth: 880, minHeight: 580)
         .onAppear {
             Task {
-                await extensionManager.refreshStatus()
-                _ = await systemScanner.scan()
-                await driveScanner.refresh()
-                syncPartitions()
+                await refreshAll()
                 if selectedPartitionId == nil {
                     selectedPartitionId = partitions.first?.id
                 }
@@ -106,6 +99,13 @@ public struct MainWindowView: View {
             syncPartitions()
         }
         .background(WindowCloseInterceptor())
+    }
+
+    private func refreshAll() async {
+        await extensionManager.refreshStatus()
+        _ = await systemScanner.scan()
+        await driveScanner.refresh()
+        syncPartitions()
     }
 
     private var extensionReminderBanner: some View {
@@ -203,30 +203,15 @@ public struct MainWindowView: View {
                 }
             }
             _ = await systemScanner.mount(partition: partition)
-            _ = await systemScanner.scan()
-            await driveScanner.refresh()
-            syncPartitions()
+            await refreshAll()
         }
     }
 
     private func handleUnmount(partition: DiskPartition) {
         guard !partition.isInternal else { return }
-        if let matchedDrive = driveScanner.drives.first(where: {
-            $0.bsdName == partition.bsdName || $0.identifier == partition.bsdName || $0.mountPoint == partition.mountPoint
-        }) {
-            Task {
-                _ = await driveScanner.unmount(drive: matchedDrive)
-                _ = await systemScanner.scan()
-                syncPartitions()
-            }
-        } else {
-            Task {
-                let success = await systemScanner.unmount(partition: partition)
-                if success {
-                    _ = await systemScanner.scan()
-                    syncPartitions()
-                }
-            }
+        Task {
+            _ = await systemScanner.unmount(partition: partition)
+            await refreshAll()
         }
     }
 
@@ -246,40 +231,28 @@ public struct MainWindowView: View {
     }
 
     private func syncPartitions() {
-        var result: [DiskPartition] = []
-        var seenIds = Set<String>()
+        // 仅使用真实探测到的物理分区数据，不注入任何模拟内置盘兜底记录
+        var result = systemScanner.physicalPartitions
+        var seenBSDs = Set(result.map(\.bsdName))
 
-        for drive in driveScanner.drives {
-            let partKey = drive.bsdName
-            guard !seenIds.contains(partKey) else { continue }
-            seenIds.insert(partKey)
-
-            let part = DiskPartition(
-                id: partKey,
+        for drive in driveScanner.drives where !seenBSDs.contains(drive.bsdName) {
+            seenBSDs.insert(drive.bsdName)
+            result.append(DiskPartition(
+                id: drive.bsdName,
                 bsdName: drive.bsdName,
                 label: drive.label.isEmpty ? drive.bsdName : drive.label,
                 fileSystem: .ntfs,
-                totalBytes: drive.totalBytes > 0 ? drive.totalBytes : 1_000_000_000,
+                totalBytes: drive.totalBytes,
                 freeBytes: drive.freeBytes,
                 mountPoint: drive.mountPoint,
                 isMounted: drive.isMounted,
                 isReadOnly: drive.isReadOnly,
                 isDirty: drive.isMounted && drive.isReadOnly && !drive.isMountedBySystemReadOnly,
                 busProtocol: .usb,
-                isInternal: false
-            )
-            result.append(part)
-        }
-
-        for part in systemScanner.physicalPartitions {
-            let duplicateMount = part.mountPoint != nil && result.contains(where: { $0.mountPoint == part.mountPoint })
-            if !duplicateMount && seenIds.insert(part.id).inserted {
-                result.append(part)
-            }
-        }
-
-        if !result.contains(where: { $0.isInternal }) {
-            result.append(.mockInternalAPFS)
+                uuid: drive.bsdName,
+                isInternal: false,
+                mountedByAppleReadOnlyNTFS: drive.isMountedBySystemReadOnly
+            ))
         }
 
         self.partitions = result

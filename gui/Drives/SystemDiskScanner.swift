@@ -1,6 +1,9 @@
 import Foundation
+import AppKit
+import IOKit
+import DiskArbitration
 
-/// 负责探测宿主 macOS 真实外置物理磁盘与内置核心磁盘的扫描器
+/// 负责通过 Apple IOKit (`IOMedia`) 与 `DiskArbitration` 探测真实物理磁盘与分区的扫描器（完全兼容 App Sandbox，零虚假数据）
 @MainActor
 public final class SystemDiskScanner: ObservableObject {
     @Published public private(set) var physicalPartitions: [DiskPartition] = []
@@ -9,13 +12,18 @@ public final class SystemDiskScanner: ObservableObject {
 
     public init() {}
 
-    /// 执行全量物理磁盘扫描
+    /// 当前进程是否处于 App Sandbox 隔离环境
+    public nonisolated static var isSandboxed: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
+
+    /// 执行全量物理磁盘扫描（外置分区 + 真实系统启动盘）
     public func scan() async -> [DiskPartition] {
         isScanning = true
         lastScanError = nil
 
         let partitions = await Task.detached(priority: .userInitiated) {
-            Self.performDiskutilScan()
+            Self.performNativeScan()
         }.value
 
         self.physicalPartitions = partitions
@@ -23,29 +31,45 @@ public final class SystemDiskScanner: ObservableObject {
         return partitions
     }
 
-    /// 安全卸载外置磁盘卷 (严格限制在合法设备上，禁止操作系统关键卷)
+    /// 安全卸载并推出外置磁盘卷（沙盒环境下直接使用原生 `NSWorkspace.shared.unmountAndEjectDevice`）
     public func unmount(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal else { return false }
         guard AppConstants.validateDevice(partition.bsdName) else { return false }
 
-        return await Task.detached(priority: .userInitiated) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-            p.arguments = ["unmount", partition.bsdName]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
+        if let mp = partition.mountPoint, !mp.isEmpty {
+            let url = URL(fileURLWithPath: mp)
             do {
-                try p.run()
-                p.waitUntilExit()
-                return p.terminationStatus == 0
+                try await NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                lastScanError = nil
+                return true
             } catch {
-                return false
+                if Self.isSandboxed {
+                    lastScanError = error.localizedDescription
+                    return false
+                }
             }
+        }
+
+        guard !Self.isSandboxed else {
+            lastScanError = L10n.text(
+                "未挂载或无有效挂载点，无法在沙盒内执行推出操作",
+                en: "Volume has no active mount point to eject inside App Sandbox.",
+                isChinese: true
+            )
+            return false
+        }
+
+        let res = await Task.detached(priority: .userInitiated) {
+            Self.runCommand("/usr/sbin/diskutil", arguments: ["unmount", partition.bsdName])
         }.value
+        if res.status != 0 {
+            lastScanError = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return false
+        }
+        return true
     }
 
-    /// 安全挂载外置磁盘卷（NTFS 自动优先卸载系统只读挂载并路由到 THLNTFS FSKit 读写挂载）
+    /// 以非沙盒环境调用系统命令尝试读写挂载；沙盒环境下如实返回受限提示，不进行假成功演戏
     public func mount(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal else { return false }
         guard AppConstants.validateDevice(partition.bsdName) else { return false }
@@ -56,13 +80,18 @@ public final class SystemDiskScanner: ObservableObject {
             return outcome.success && !outcome.isReadOnly
         }
 
+        if Self.isSandboxed {
+            lastScanError = "App Sandbox restricts raw disk mount commands; please mount via Finder or Disk Utility."
+            return false
+        }
+
         return await Task.detached(priority: .userInitiated) {
             let res = Self.runCommand("/usr/sbin/diskutil", arguments: ["mount", partition.bsdName])
             return res.status == 0
         }.value
     }
 
-    /// 将 NTFS 分区卸载（如已系统只读挂载）并以 THLNTFS FSKit 读/写模式重新挂载
+    /// 尝试读写挂载 NTFS 分区（非沙盒模式下可用；沙盒下不伪装能力，若无法重挂则清晰返回原因）
     public nonisolated static func mountNTFSReadWrite(
         bsdName: String,
         preferredLabel: String
@@ -70,8 +99,18 @@ public final class SystemDiskScanner: ObservableObject {
         guard AppConstants.validateDevice(bsdName) else {
             return (false, nil, true, "无效的磁盘设备标识: \(bsdName)")
         }
+        if isSandboxed {
+            if let existing = currentMountInfoFromDADisk(bsdName: bsdName), !existing.isReadOnly && existing.fstype != "ntfs" {
+                return (true, existing.mountPoint, false, nil)
+            }
+            return (
+                false,
+                nil,
+                true,
+                "App Sandbox 环境下无法直接执行系统底层重挂，请弹出后重新接入设备以由系统自动通过 THLNTFS 读写挂载。"
+            )
+        }
         return await Task.detached(priority: .userInitiated) {
-            // 1. 如当前已挂载（例如被系统自带 ntfs.fs 占为只读），先安全卸载
             if let existing = currentMountInfo(forBSDName: bsdName) {
                 if !existing.isReadOnly && existing.fstype != "ntfs" {
                     return (true, existing.mountPoint, false, nil)
@@ -83,17 +122,14 @@ public final class SystemDiskScanner: ObservableObject {
                 }
             }
 
-            // 2. 先尝试 diskutil mount（当 FSProbeOrder 生效且系统已启用 THLNTFSFileSystem 时直接走原生挂载）
             let diskutilMount = runCommand("/usr/sbin/diskutil", arguments: ["mount", bsdName])
             if diskutilMount.status == 0, let mounted = currentMountInfo(forBSDName: bsdName) {
                 if !mounted.isReadOnly {
                     return (true, mounted.mountPoint, false, nil)
                 }
-                // 苹果系统 ntfs.fs 抢占了自动挂载 -> 立即卸载并改走显式 mount -F -t thlntfs
                 _ = runCommand("/usr/sbin/diskutil", arguments: ["unmount", bsdName])
             }
 
-            // 3. 显式调用 FSKit (-F -t thlntfs) 强制使用 THLNTFSFileSystem 读写挂载
             let safeName = sanitizedMountFolderName(preferredLabel.isEmpty ? bsdName : preferredLabel)
             let candidates = candidateMountDirectories(folderName: safeName)
             var lastMountError = diskutilMount.output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -120,14 +156,8 @@ public final class SystemDiskScanner: ObservableObject {
                 }
             }
 
-            let hint: String
-            if lastMountError.localizedCaseInsensitiveContains("disabled") {
-                hint = "请前往「系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展」启用 THLNTFSFileSystem。"
-            } else {
-                hint = "可在终端执行：diskutil unmount /dev/\(bsdName) && mkdir -p ~/Volumes/\(safeName) && mount -F -t thlntfs /dev/\(bsdName) ~/Volumes/\(safeName)"
-            }
             let detail = lastMountError.isEmpty ? "mount -F -t thlntfs 执行失败" : lastMountError
-            return (false, nil, true, "\(detail)\n\(hint)")
+            return (false, nil, true, detail)
         }.value
     }
 
@@ -149,7 +179,7 @@ public final class SystemDiskScanner: ObservableObject {
         return fsName.contains("ntfs") || fsName.contains("thlntfs") || contentHint.contains("ntfs")
     }
 
-    public nonisolated static func probeStatFS(atPath path: String) -> (fstype: String, isReadOnly: Bool, bsdName: String?)? {
+    public nonisolated static func probeStatFS(atPath path: String) -> (fstype: String, isReadOnly: Bool, bsdName: String?, totalBytes: Int64, freeBytes: Int64)? {
         var st = statfs()
         guard path.withCString({ statfs($0, &st) }) == 0 else { return nil }
         let fstype = withUnsafeBytes(of: st.f_fstypename) { raw -> String in
@@ -162,10 +192,392 @@ public final class SystemDiskScanner: ObservableObject {
         }
         let bsd = fromName.hasPrefix("/dev/") ? String(fromName.dropFirst(5)) : nil
         let isRO = (UInt32(st.f_flags) & UInt32(MNT_RDONLY)) != 0
-        return (fstype.lowercased(), isRO, bsd)
+        let total = Int64(st.f_blocks) &* Int64(st.f_bsize)
+        let free = Int64(st.f_bavail) &* Int64(st.f_bsize)
+        return (fstype.lowercased(), isRO, bsd, total, free)
+    }
+
+    // MARK: - 原生 IOKit + DiskArbitration 扫描核心
+
+    private struct IOMediaRecord {
+        let bsdName: String
+        let whole: Bool
+        let leaf: Bool
+        let size: Int64
+        let content: String
+    }
+
+    public nonisolated static func performNativeScan() -> [DiskPartition] {
+        guard let session = DASessionCreate(kCFAllocatorDefault) else {
+            return []
+        }
+
+        let mediaRecords = enumerateIOMediaRecords()
+        var wholeDiskByBSD: [String: IOMediaRecord] = [:]
+        var leafSlicesByWhole: [String: [IOMediaRecord]] = [:]
+
+        for rec in mediaRecords {
+            if rec.whole {
+                wholeDiskByBSD[rec.bsdName] = rec
+            }
+            if rec.leaf, let parentWhole = wholeDiskName(for: rec.bsdName), rec.bsdName != parentWhole {
+                leafSlicesByWhole[parentWhole, default: []].append(rec)
+            }
+        }
+
+        var result: [DiskPartition] = []
+        var seenBSDs = Set<String>()
+
+        // 1. 扫描所有外置物理分区（包含未挂载分区、系统只读挂载及 THLNTFS 读写挂载）
+        let externalLeafs = mediaRecords
+            .filter { $0.leaf && AppConstants.validateDevice($0.bsdName) }
+            .sorted { $0.bsdName.localizedStandardCompare($1.bsdName) == .orderedAscending }
+
+        for rec in externalLeafs {
+            guard !seenBSDs.contains(rec.bsdName) else { continue }
+            guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, rec.bsdName),
+                  let desc = DADiskCopyDescription(disk) as? [String: Any] else {
+                continue
+            }
+
+            if (desc[kDADiskDescriptionDeviceInternalKey as String] as? Bool) == true {
+                continue
+            }
+
+            let mountURL = desc[kDADiskDescriptionVolumePathKey as String] as? URL
+            let mountPath = mountURL?.path
+            if let mp = mountPath, mp.contains("CoreSimulator") || mp.contains("cryptex") {
+                continue
+            }
+
+            let statInfo = mountPath.flatMap { probeStatFS(atPath: $0) }
+            let volumeKind = (desc[kDADiskDescriptionVolumeKindKey as String] as? String)?.lowercased()
+            let contentHint = (desc[kDADiskDescriptionMediaContentKey as String] as? String) ?? rec.content
+            let busStr = (desc[kDADiskDescriptionDeviceProtocolKey as String] as? String) ?? "USB"
+            let mediaName = (desc[kDADiskDescriptionMediaNameKey as String] as? String) ?? ""
+            let isMountable = (desc[kDADiskDescriptionVolumeMountableKey as String] as? Bool) ?? false
+
+            // 过滤掉 EFI 系统小分区作为侧边栏主卷展示（它依然会在全盘物理分区图谱切片里呈现）
+            if contentHint.caseInsensitiveCompare("C12A7328-F81F-11D2-BA4B-00A0C93EC93B") == .orderedSame ||
+               mediaName.localizedCaseInsensitiveContains("EFI System Partition") {
+                continue
+            }
+            if !isMountable && mountPath == nil && !contentHint.localizedCaseInsensitiveContains("NTFS") {
+                continue
+            }
+
+            let isNTFS = Self.isNTFS(
+                diskutilInfo: [
+                    "FilesystemName": volumeKind ?? "",
+                    "Content": contentHint
+                ],
+                statfsType: statInfo?.fstype ?? volumeKind
+            )
+
+            // 过滤非 NTFS 的软件 DMG 虚拟镜像，但放行真实外置盘与 NTFS 测试镜像
+            if !isNTFS && (busStr.localizedCaseInsensitiveContains("Disk Image") ||
+                           busStr.localizedCaseInsensitiveContains("Virtual")) {
+                continue
+            }
+
+            seenBSDs.insert(rec.bsdName)
+
+            let rawLabel = (desc[kDADiskDescriptionVolumeNameKey as String] as? String) ?? ""
+            let label = rawLabel.isEmpty ? rec.bsdName : rawLabel
+            let mediaSize = (desc[kDADiskDescriptionMediaSizeKey as String] as? Int64) ?? rec.size
+
+            var total = mediaSize
+            var free: Int64 = 0
+            if let statInfo {
+                if statInfo.totalBytes > 0 { total = statInfo.totalBytes }
+                free = statInfo.freeBytes
+            } else if let mp = mountPath,
+                      let vals = try? URL(fileURLWithPath: mp).resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]) {
+                if let vt = vals.volumeTotalCapacity { total = Int64(vt) }
+                if let vf = vals.volumeAvailableCapacity { free = Int64(vf) }
+            }
+
+            let uuidStr = extractUUIDString(from: desc) ?? rec.bsdName
+            let effectiveFS = (statInfo?.fstype ?? volumeKind ?? "").lowercased()
+            let fileSystem = mapFileSystemType(isNTFS: isNTFS, fstype: effectiveFS, contentHint: contentHint)
+            let isMounted = mountPath != nil && !(mountPath?.isEmpty ?? true)
+            let isReadOnly = statInfo?.isReadOnly ?? ((desc[kDADiskDescriptionMediaWritableKey as String] as? Bool) == false)
+            let mountedByAppleRO = isMounted && isNTFS && isReadOnly && (effectiveFS == "ntfs")
+            let wholeBSD = wholeDiskName(for: rec.bsdName) ?? rec.bsdName
+            let wholeDisk = wholeDiskByBSD[wholeBSD]
+            let scheme = readablePartitionScheme(wholeDisk?.content ?? contentHint)
+            let slices = buildPartitionSlices(
+                wholeBSD: wholeBSD,
+                currentBSD: rec.bsdName,
+                leafRecords: leafSlicesByWhole[wholeBSD] ?? [rec],
+                session: session
+            )
+            let model = (desc[kDADiskDescriptionDeviceModelKey as String] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let spotlightOff = mountPath.map { FileManager.default.fileExists(atPath: "\($0)/.metadata_never_index") } ?? false
+
+            result.append(DiskPartition(
+                id: rec.bsdName,
+                bsdName: rec.bsdName,
+                label: label,
+                fileSystem: fileSystem,
+                totalBytes: total,
+                freeBytes: free,
+                mountPoint: mountPath,
+                isMounted: isMounted,
+                isReadOnly: isReadOnly,
+                isDirty: isNTFS && isReadOnly && isMounted && effectiveFS != "ntfs",
+                busProtocol: mapBusProtocol(busStr),
+                uuid: uuidStr,
+                isInternal: false,
+                spotlightDisabled: spotlightOff,
+                partitionScheme: scheme,
+                physicalDiskTotalBytes: wholeDisk?.size ?? total,
+                siblingPartitions: slices,
+                deviceModel: model,
+                mountedByAppleReadOnlyNTFS: mountedByAppleRO
+            ))
+        }
+
+        // 2. 探测真实系统启动盘（通过 / 获取真实 BSD 标识、容量、APFS 容器及 UUID，绝不伪造）
+        if let internalPart = probeRealInternalRootDisk(
+            session: session,
+            wholeDiskByBSD: wholeDiskByBSD,
+            leafSlicesByWhole: leafSlicesByWhole
+        ) {
+            result.append(internalPart)
+        }
+
+        return result
+    }
+
+    private nonisolated static func enumerateIOMediaRecords() -> [IOMediaRecord] {
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMedia"), &iter) == KERN_SUCCESS else {
+            return []
+        }
+        defer { IOObjectRelease(iter) }
+
+        var records: [IOMediaRecord] = []
+        var obj = IOIteratorNext(iter)
+        while obj != 0 {
+            var dict: Unmanaged<CFMutableDictionary>?
+            if IORegistryEntryCreateCFProperties(obj, &dict, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+               let props = dict?.takeRetainedValue() as? [String: Any],
+               let bsd = props["BSD Name"] as? String {
+                records.append(IOMediaRecord(
+                    bsdName: bsd,
+                    whole: (props["Whole"] as? Bool) ?? false,
+                    leaf: (props["Leaf"] as? Bool) ?? false,
+                    size: (props["Size"] as? NSNumber)?.int64Value ?? 0,
+                    content: (props["Content"] as? String) ?? ""
+                ))
+            }
+            IOObjectRelease(obj)
+            obj = IOIteratorNext(iter)
+        }
+        return records
+    }
+
+    private nonisolated static func probeRealInternalRootDisk(
+        session: DASession,
+        wholeDiskByBSD: [String: IOMediaRecord],
+        leafSlicesByWhole: [String: [IOMediaRecord]]
+    ) -> DiskPartition? {
+        let rootURL = URL(fileURLWithPath: "/")
+        let keys: Set<URLResourceKey> = [
+            .volumeNameKey,
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+            .volumeUUIDStringKey,
+            .volumeIsReadOnlyKey
+        ]
+        guard let values = try? rootURL.resourceValues(forKeys: keys) else {
+            return nil
+        }
+
+        var bsdName = "disk0s1"
+        var protocolStr = "Apple Fabric"
+        var model = ""
+        var daUUID = values.volumeUUIDString ?? ""
+
+        if let daDisk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, rootURL as CFURL),
+           let rawBSD = DADiskGetBSDName(daDisk) {
+            bsdName = String(cString: rawBSD)
+            if let desc = DADiskCopyDescription(daDisk) as? [String: Any] {
+                if let proto = desc[kDADiskDescriptionDeviceProtocolKey as String] as? String {
+                    protocolStr = proto
+                }
+                if let m = desc[kDADiskDescriptionDeviceModelKey as String] as? String {
+                    model = m.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let u = extractUUIDString(from: desc) {
+                    daUUID = u
+                }
+            }
+        } else if let statRoot = probeStatFS(atPath: "/"), let sBsd = statRoot.bsdName {
+            bsdName = sBsd
+        }
+
+        let name = values.volumeName ?? "Macintosh HD"
+        let total = Int64(values.volumeTotalCapacity ?? 0)
+        let free: Int64
+        if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 {
+            free = important
+        } else {
+            free = Int64(values.volumeAvailableCapacity ?? 0)
+        }
+        guard total > 0 else { return nil }
+
+        let wholeBSD = wholeDiskName(for: bsdName) ?? bsdName
+        let wholeDisk = wholeDiskByBSD[wholeBSD]
+        let containerSize = wholeDisk?.size ?? total
+        let slices = [
+            PartitionSlice(
+                bsdName: bsdName,
+                label: name,
+                typeName: "APFS",
+                sizeBytes: total,
+                isCurrent: true,
+                isSystemReserved: false
+            )
+        ]
+
+        return DiskPartition(
+            id: "internal_\(bsdName)",
+            bsdName: bsdName,
+            label: name,
+            fileSystem: .apfs,
+            totalBytes: total,
+            freeBytes: free,
+            mountPoint: "/",
+            isMounted: true,
+            isReadOnly: values.volumeIsReadOnly ?? true,
+            isDirty: false,
+            busProtocol: mapBusProtocol(protocolStr),
+            uuid: daUUID,
+            isInternal: true,
+            spotlightDisabled: false,
+            partitionScheme: readablePartitionScheme(wholeDisk?.content ?? "GUID_partition_scheme"),
+            physicalDiskTotalBytes: max(containerSize, total),
+            siblingPartitions: slices,
+            deviceModel: model
+        )
+    }
+
+    private nonisolated static func buildPartitionSlices(
+        wholeBSD: String,
+        currentBSD: String,
+        leafRecords: [IOMediaRecord],
+        session: DASession
+    ) -> [PartitionSlice] {
+        var slices: [PartitionSlice] = []
+        for slice in leafRecords.sorted(by: { $0.bsdName.localizedStandardCompare($1.bsdName) == .orderedAscending }) {
+            let desc = DADiskCreateFromBSDName(kCFAllocatorDefault, session, slice.bsdName)
+                .flatMap { DADiskCopyDescription($0) as? [String: Any] }
+            let rawName = (desc?[kDADiskDescriptionVolumeNameKey as String] as? String) ?? ""
+            let mediaName = (desc?[kDADiskDescriptionMediaNameKey as String] as? String) ?? ""
+            let content = (desc?[kDADiskDescriptionMediaContentKey as String] as? String) ?? slice.content
+            let kind = (desc?[kDADiskDescriptionVolumeKindKey as String] as? String) ?? ""
+
+            let isEFI = content.caseInsensitiveCompare("C12A7328-F81F-11D2-BA4B-00A0C93EC93B") == .orderedSame ||
+                        mediaName.localizedCaseInsensitiveContains("EFI")
+            let label = !rawName.isEmpty ? rawName : (isEFI ? "EFI" : slice.bsdName)
+            let typeName = isEFI ? "EFI" : (!kind.isEmpty ? kind.uppercased() : shortTypeLabel(content))
+            slices.append(PartitionSlice(
+                bsdName: slice.bsdName,
+                label: label,
+                typeName: typeName,
+                sizeBytes: slice.size,
+                isCurrent: slice.bsdName == currentBSD,
+                isSystemReserved: isEFI
+            ))
+        }
+        return slices
+    }
+
+    private nonisolated static func wholeDiskName(for bsdName: String) -> String? {
+        guard let range = bsdName.range(of: #"^disk[0-9]+"#, options: .regularExpression) else {
+            return nil
+        }
+        return String(bsdName[range])
+    }
+
+    private nonisolated static func extractUUIDString(from desc: [String: Any]) -> String? {
+        if let cfUUID = desc[kDADiskDescriptionVolumeUUIDKey as String] {
+            let uuidRef = cfUUID as! CFUUID
+            return CFUUIDCreateString(kCFAllocatorDefault, uuidRef) as String?
+        }
+        if let cfUUID = desc[kDADiskDescriptionMediaUUIDKey as String] {
+            let uuidRef = cfUUID as! CFUUID
+            return CFUUIDCreateString(kCFAllocatorDefault, uuidRef) as String?
+        }
+        return nil
+    }
+
+    private nonisolated static func readablePartitionScheme(_ raw: String) -> String {
+        switch raw {
+        case "FDisk_partition_scheme":
+            return "MBR (FDisk)"
+        case "GUID_partition_scheme":
+            return "GUID Partition Table (GPT)"
+        case "Apple_partition_scheme":
+            return "Apple Partition Map"
+        case "EF57347C-0000-11AA-AA11-00306543ECAC":
+            return "APFS Container (GPT)"
+        default:
+            return raw.isEmpty ? "Partitioned Disk" : raw
+        }
+    }
+
+    private nonisolated static func shortTypeLabel(_ content: String) -> String {
+        if content.contains("NTFS") || content == "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7" {
+            return "Windows Data"
+        }
+        if content == "41504653-0000-11AA-AA11-00306543ECAC" {
+            return "APFS"
+        }
+        return content
+    }
+
+    private nonisolated static func mapFileSystemType(isNTFS: Bool, fstype: String, contentHint: String) -> DiskPartition.FileSystemType {
+        if isNTFS { return .ntfs }
+        if fstype.contains("exfat") { return .exfat }
+        if fstype.contains("msdos") || fstype.contains("fat") { return .fat32 }
+        if fstype.contains("apfs") || contentHint == "41504653-0000-11AA-AA11-00306543ECAC" { return .apfs }
+        if fstype.contains("hfs") { return .hfsPlus }
+        return .unknown
+    }
+
+    private nonisolated static func mapBusProtocol(_ raw: String) -> DiskPartition.BusProtocol {
+        let lower = raw.lowercased()
+        if lower.contains("usb") { return .usb }
+        if lower.contains("thunderbolt") { return .thunderbolt }
+        if lower.contains("apple fabric") { return .appleFabric }
+        if lower.contains("pci") { return .pcie }
+        if lower.contains("nvme") { return .nvme }
+        if lower.contains("disk image") || lower.contains("virtual") { return .virtual }
+        return .unknown
+    }
+
+    private nonisolated static func currentMountInfoFromDADisk(bsdName: String) -> (mountPoint: String, fstype: String, isReadOnly: Bool)? {
+        guard let session = DASessionCreate(kCFAllocatorDefault),
+              let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsdName),
+              let desc = DADiskCopyDescription(disk) as? [String: Any],
+              let url = desc[kDADiskDescriptionVolumePathKey as String] as? URL else {
+            return nil
+        }
+        let stat = probeStatFS(atPath: url.path)
+        let kind = (desc[kDADiskDescriptionVolumeKindKey as String] as? String)?.lowercased()
+        let ro = stat?.isReadOnly ?? ((desc[kDADiskDescriptionMediaWritableKey as String] as? Bool) == false)
+        return (url.path, stat?.fstype ?? kind ?? "ntfs", ro)
     }
 
     private nonisolated static func currentMountInfo(forBSDName bsdName: String) -> (mountPoint: String, fstype: String, isReadOnly: Bool)? {
+        if let da = currentMountInfoFromDADisk(bsdName: bsdName) {
+            return da
+        }
+        guard !isSandboxed else { return nil }
         let res = runCommand("/usr/sbin/diskutil", arguments: ["info", "-plist", bsdName])
         guard res.status == 0,
               let data = res.output.data(using: .utf8),
@@ -210,202 +622,5 @@ public final class SystemDiskScanner: ObservableObject {
         } catch {
             return (-1, error.localizedDescription)
         }
-    }
-
-    // MARK: - 私有底层扫描实现
-
-    private nonisolated static func performDiskutilScan() -> [DiskPartition] {
-        var result: [DiskPartition] = []
-
-        // 1. 扫描物理外置磁盘
-        let externalIdents = fetchExternalPhysicalIdentifiers()
-        for ident in externalIdents {
-            if let partition = probePartition(identifier: ident, isInternal: false) {
-                result.append(partition)
-            }
-        }
-
-        // 2. 扫描系统内置主磁盘
-        if let internalPartition = probeInternalMainDisk() {
-            result.append(internalPartition)
-        }
-
-        return result
-    }
-
-    /// 获取所有外置分区标识符 (支持外置 NTFS 物理盘与 NTFS 测试磁盘镜像，过滤系统模拟器/软件 DMG)
-    private nonisolated static func fetchExternalPhysicalIdentifiers() -> [String] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        p.arguments = ["list", "-plist", "external"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        do {
-            try p.run()
-        } catch {
-            return []
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-              let allDisks = plist["AllDisksAndPartitions"] as? [[String: Any]] else {
-            return []
-        }
-
-        var identifiers: [String] = []
-        for disk in allDisks {
-            if let isOSInternal = disk["OSInternal"] as? Bool, isOSInternal {
-                continue
-            }
-
-            let partitions = disk["Partitions"] as? [[String: Any]] ?? []
-            for part in partitions {
-                guard let ident = part["DeviceIdentifier"] as? String else { continue }
-                let mp = part["MountPoint"] as? String ?? ""
-                if mp.contains("CoreSimulator") || mp.contains("cryptex") { continue }
-                if AppConstants.validateDevice(ident) {
-                    identifiers.append(ident)
-                }
-            }
-
-            let apfsVols = disk["APFSVolumes"] as? [[String: Any]] ?? []
-            for vol in apfsVols {
-                guard let ident = vol["DeviceIdentifier"] as? String else { continue }
-                let mp = vol["MountPoint"] as? String ?? ""
-                if mp.contains("CoreSimulator") { continue }
-                if AppConstants.validateDevice(ident) {
-                    identifiers.append(ident)
-                }
-            }
-        }
-        return identifiers
-    }
-
-    /// 探测特定分区的详细硬件与文件系统属性
-    private nonisolated static func probePartition(identifier: String, isInternal: Bool) -> DiskPartition? {
-        guard AppConstants.validateDevice(identifier) else { return nil }
-
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        p.arguments = ["info", "-plist", identifier]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        do {
-            try p.run()
-        } catch {
-            return nil
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-
-        guard let info = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
-            return nil
-        }
-
-        let busProtocolStr = info["BusProtocol"] as? String ?? "USB"
-        let rawLabel = info["VolumeName"] as? String ?? ""
-        let label = rawLabel.isEmpty ? identifier : rawLabel
-        let fsName = info["FilesystemName"] as? String ?? (info["FilesystemType"] as? String ?? "")
-        let mountPoint = info["MountPoint"] as? String
-        let isMounted = (mountPoint != nil && !mountPoint!.isEmpty)
-        let statfsInfo = isMounted ? mountPoint.flatMap { probeStatFS(atPath: $0) } : nil
-        let isNTFS = Self.isNTFS(diskutilInfo: info, statfsType: statfsInfo?.fstype)
-
-        // 非 NTFS 的虚拟镜像（如软件安装包 DMG、Xcode 模拟器镜像）依然过滤，仅放行真实外置盘及 NTFS 镜像
-        if !isNTFS && (busProtocolStr.localizedCaseInsensitiveContains("Disk Image") ||
-                       busProtocolStr.localizedCaseInsensitiveContains("Virtual")) {
-            return nil
-        }
-
-        let total = info["TotalSize"] as? Int64 ?? (info["Size"] as? Int64 ?? 0)
-        let free = info["FreeSpace"] as? Int64 ?? 0
-        let uuid = info["VolumeUUID"] as? String ?? UUID().uuidString
-        let isReadOnly = statfsInfo?.isReadOnly ?? (info["Writable"] as? Bool == false)
-
-        let fileSystem: DiskPartition.FileSystemType
-        let lowerFs = fsName.lowercased()
-        if isNTFS {
-            fileSystem = .ntfs
-        } else if lowerFs.contains("fat32") || lowerFs.contains("msdos") || lowerFs.contains("fat") {
-            fileSystem = .fat32
-        } else if lowerFs.contains("exfat") {
-            fileSystem = .exfat
-        } else if lowerFs.contains("apfs") {
-            fileSystem = .apfs
-        } else if lowerFs.contains("hfs") {
-            fileSystem = .hfsPlus
-        } else if lowerFs.contains("ext4") {
-            fileSystem = .ext4
-        } else {
-            fileSystem = .unknown
-        }
-
-        let busProtocol: DiskPartition.BusProtocol
-        let lowerBus = busProtocolStr.lowercased()
-        if lowerBus.contains("usb") {
-            busProtocol = .usb
-        } else if lowerBus.contains("thunderbolt") {
-            busProtocol = .thunderbolt
-        } else if lowerBus.contains("pci") {
-            busProtocol = .pcie
-        } else if lowerBus.contains("nvme") {
-            busProtocol = .nvme
-        } else if lowerBus.contains("disk image") || lowerBus.contains("virtual") {
-            busProtocol = .virtual
-        } else {
-            busProtocol = .usb
-        }
-
-        return DiskPartition(
-            id: identifier,
-            bsdName: identifier,
-            label: label,
-            fileSystem: fileSystem,
-            totalBytes: total,
-            freeBytes: free,
-            mountPoint: isMounted ? mountPoint : nil,
-            isMounted: isMounted,
-            isReadOnly: isReadOnly,
-            isDirty: isNTFS && isReadOnly && statfsInfo?.fstype != "ntfs",
-            busProtocol: busProtocol,
-            uuid: uuid,
-            isInternal: isInternal
-        )
-    }
-
-    /// 探测系统内置主分区
-    private nonisolated static func probeInternalMainDisk() -> DiskPartition? {
-        let keys: [URLResourceKey] = [
-            .volumeNameKey,
-            .volumeTotalCapacityKey,
-            .volumeAvailableCapacityKey,
-            .volumeUUIDStringKey
-        ]
-        let rootURL = URL(fileURLWithPath: "/")
-        guard let values = try? rootURL.resourceValues(forKeys: Set(keys)) else {
-            return nil
-        }
-
-        let name = values.volumeName ?? "Macintosh HD"
-        let total = Int64(values.volumeTotalCapacity ?? 2_000_000_000_000)
-        let free = Int64(values.volumeAvailableCapacity ?? 800_000_000_000)
-        let uuid = values.volumeUUIDString ?? "INTERNAL-SYSTEM-ROOT"
-
-        return DiskPartition(
-            id: "system_internal_disk",
-            bsdName: "disk0s2",
-            label: name,
-            fileSystem: .apfs,
-            totalBytes: total,
-            freeBytes: free,
-            mountPoint: "/",
-            isMounted: true,
-            isReadOnly: false,
-            isDirty: false,
-            busProtocol: .pcie,
-            uuid: uuid,
-            isInternal: true
-        )
     }
 }

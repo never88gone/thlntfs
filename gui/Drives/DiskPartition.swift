@@ -1,6 +1,35 @@
 import Foundation
 
-/// 统一的磁盘分区/卷模型，兼容 Paragon 风格主视图与菜单栏
+/// 所属物理磁盘上的真实分区切片，供物理布局拓扑视图渲染真实比例
+public struct PartitionSlice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let bsdName: String
+    public let label: String
+    public let typeName: String
+    public let sizeBytes: Int64
+    public let isCurrent: Bool
+    public let isSystemReserved: Bool
+
+    public init(
+        id: String? = nil,
+        bsdName: String,
+        label: String,
+        typeName: String,
+        sizeBytes: Int64,
+        isCurrent: Bool,
+        isSystemReserved: Bool = false
+    ) {
+        self.id = id ?? bsdName
+        self.bsdName = bsdName
+        self.label = label
+        self.typeName = typeName
+        self.sizeBytes = sizeBytes
+        self.isCurrent = isCurrent
+        self.isSystemReserved = isSystemReserved
+    }
+}
+
+/// 统一的磁盘分区/卷模型，全部字段均源自真实物理设备探测
 public struct DiskPartition: Identifiable, Hashable, Sendable {
     public let id: String
     public var bsdName: String
@@ -15,9 +44,12 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
     public var busProtocol: BusProtocol
     public var uuid: String
     public var isInternal: Bool
-    public var autoMountEnabled: Bool
     public var spotlightDisabled: Bool
-    public var ignoreOwnership: Bool
+    public var partitionScheme: String
+    public var physicalDiskTotalBytes: Int64
+    public var siblingPartitions: [PartitionSlice]
+    public var deviceModel: String
+    public var mountedByAppleReadOnlyNTFS: Bool
 
     public enum FileSystemType: String, Sendable, CaseIterable {
         case ntfs = "NTFS"
@@ -25,7 +57,6 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
         case exfat = "exFAT"
         case fat32 = "FAT32"
         case hfsPlus = "Mac OS Extended (HFS+)"
-        case ext4 = "ext4"
         case unknown = "Unknown"
 
         public var isNTFS: Bool {
@@ -38,6 +69,7 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
         case thunderbolt = "Thunderbolt"
         case pcie = "PCI-Express"
         case nvme = "NVMe"
+        case appleFabric = "Apple Fabric"
         case virtual = "Virtual"
         case unknown = "External"
     }
@@ -75,11 +107,14 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
         isReadOnly: Bool = false,
         isDirty: Bool = false,
         busProtocol: BusProtocol = .usb,
-        uuid: String = UUID().uuidString,
+        uuid: String = "",
         isInternal: Bool = false,
-        autoMountEnabled: Bool = true,
         spotlightDisabled: Bool = false,
-        ignoreOwnership: Bool = true
+        partitionScheme: String = "",
+        physicalDiskTotalBytes: Int64 = 0,
+        siblingPartitions: [PartitionSlice] = [],
+        deviceModel: String = "",
+        mountedByAppleReadOnlyNTFS: Bool = false
     ) {
         self.id = id
         self.bsdName = bsdName
@@ -94,70 +129,11 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
         self.busProtocol = busProtocol
         self.uuid = uuid
         self.isInternal = isInternal
-        self.autoMountEnabled = autoMountEnabled
         self.spotlightDisabled = spotlightDisabled
-        self.ignoreOwnership = ignoreOwnership
+        self.partitionScheme = partitionScheme
+        self.physicalDiskTotalBytes = physicalDiskTotalBytes > 0 ? physicalDiskTotalBytes : totalBytes
+        self.siblingPartitions = siblingPartitions
+        self.deviceModel = deviceModel
+        self.mountedByAppleReadOnlyNTFS = mountedByAppleReadOnlyNTFS
     }
-}
-
-public extension DiskPartition {
-    static let mockNTFS = DiskPartition(
-        bsdName: "disk2s1",
-        label: "TOSHIBA_EXT",
-        fileSystem: .ntfs,
-        totalBytes: 2_000_000_000_000,
-        freeBytes: 800_000_000_000,
-        mountPoint: "/Volumes/TOSHIBA_EXT",
-        isMounted: true,
-        isReadOnly: false,
-        isDirty: false,
-        busProtocol: .usb,
-        uuid: "E2B8-892C-3F01-9A82",
-        isInternal: false
-    )
-
-    static let mockDirtyNTFS = DiskPartition(
-        bsdName: "disk3s2",
-        label: "Bootcamp_Data",
-        fileSystem: .ntfs,
-        totalBytes: 512_000_000_000,
-        freeBytes: 120_000_000_000,
-        mountPoint: "/Volumes/Bootcamp_Data",
-        isMounted: true,
-        isReadOnly: true,
-        isDirty: true,
-        busProtocol: .usb,
-        uuid: "7A99-44F1-BC32-110A",
-        isInternal: false
-    )
-
-    static let mockExFAT = DiskPartition(
-        bsdName: "disk4s1",
-        label: "SD_CARD_64G",
-        fileSystem: .exfat,
-        totalBytes: 64_000_000_000,
-        freeBytes: 32_000_000_000,
-        mountPoint: "/Volumes/SD_CARD_64G",
-        isMounted: true,
-        isReadOnly: false,
-        isDirty: false,
-        busProtocol: .usb,
-        uuid: "9812-EF01",
-        isInternal: false
-    )
-
-    static let mockInternalAPFS = DiskPartition(
-        bsdName: "disk1s1",
-        label: "Macintosh HD",
-        fileSystem: .apfs,
-        totalBytes: 1_000_000_000_000,
-        freeBytes: 450_000_000_000,
-        mountPoint: "/",
-        isMounted: true,
-        isReadOnly: true,
-        isDirty: false,
-        busProtocol: .nvme,
-        uuid: "4A09-91B2-CC41-9981",
-        isInternal: true
-    )
 }

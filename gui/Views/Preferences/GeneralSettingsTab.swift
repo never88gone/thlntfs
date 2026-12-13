@@ -39,7 +39,7 @@ public struct GeneralSettingsTab: View {
 
                         Picker("", selection: $settings.language) {
                             ForEach(AppLanguage.allCases) { lang in
-                                Text(lang.displayName).tag(lang)
+                                Text(lang.localizedName(isChinese: settings.isChinese)).tag(lang)
                             }
                         }
                         .labelsHidden()

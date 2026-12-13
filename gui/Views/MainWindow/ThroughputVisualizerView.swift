@@ -1,21 +1,27 @@
 import SwiftUI
 import Combine
 
-/// 实时 I/O 读写吞吐速率动态仪表卡片
+/// 实时物理块设备 I/O 读写吞吐速率监控卡片（直接读取 Apple IOKit `IOBlockStorageDriver` 硬件字节计数器）
 public struct ThroughputVisualizerView: View {
+    public let bsdName: String
     public let isMounted: Bool
-    @State private var sampleBars: [CGFloat] = [0.2, 0.4, 0.7, 0.5, 0.8, 0.6, 0.9, 0.4, 0.7, 0.3, 0.6, 0.8]
-    @State private var readSpeed: Double = 428.5
-    @State private var writeSpeed: Double = 318.2
-    @State private var peakReadSpeed: Double = 512.0
-    @State private var timer = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
+
+    @State private var lastSnapshot: DiskIOStatsSnapshot? = nil
+    @State private var readSpeed: Double = 0.0
+    @State private var writeSpeed: Double = 0.0
+    @State private var isTransferring: Bool = false
+    @State private var historyBars: [CGFloat] = Array(repeating: 0.0, count: 12)
+    @State private var observedPeakMBps: Double = 10.0
+
+    private let timer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
     @Environment(\.locale) private var locale
 
     private var isChinese: Bool {
         locale.identifier.hasPrefix("zh")
     }
 
-    public init(isMounted: Bool = true) {
+    public init(bsdName: String = "", isMounted: Bool = true) {
+        self.bsdName = bsdName
         self.isMounted = isMounted
     }
 
@@ -27,9 +33,9 @@ public struct ThroughputVisualizerView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(isMounted ? Color.ntfsGreen : Color.secondary.opacity(0.4))
+                        .fill(isMounted && isTransferring ? Color.ntfsGreen : Color.secondary.opacity(0.4))
                         .frame(width: 7, height: 7)
-                    Text(isMounted ? L10n.tr("io_transferring", isChinese: isChinese) : L10n.tr("io_idle", isChinese: isChinese))
+                    Text(isMounted && isTransferring ? L10n.tr("io_transferring", isChinese: isChinese) : L10n.tr("io_idle", isChinese: isChinese))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
                 }
@@ -40,27 +46,25 @@ public struct ThroughputVisualizerView: View {
             }
 
             HStack(spacing: 16) {
-                // 读取仪表卡片
                 speedCard(
-                    title: L10n.tr("io_peak_read", isChinese: isChinese),
-                    speed: isMounted ? String(format: "%.1f MB/s", readSpeed) : "0.0 MB/s",
+                    title: isChinese ? "实时读取速率" : "Read Speed",
+                    speed: String(format: "%.1f MB/s", isMounted ? readSpeed : 0.0),
                     color: Color.ntfsThroughputRead,
                     icon: "arrow.down.circle.fill"
                 )
 
-                // 写入仪表卡片
                 speedCard(
-                    title: L10n.tr("io_write_speed", isChinese: isChinese),
-                    speed: isMounted ? String(format: "%.1f MB/s", writeSpeed) : "0.0 MB/s",
+                    title: isChinese ? "实时写入速率" : "Write Speed",
+                    speed: String(format: "%.1f MB/s", isMounted ? writeSpeed : 0.0),
                     color: Color.ntfsThroughputWrite,
                     icon: "arrow.up.circle.fill"
                 )
 
                 Spacer()
 
-                // 动态跳动频谱波形条
                 HStack(alignment: .bottom, spacing: 3) {
-                    ForEach(0..<sampleBars.count, id: \.self) { index in
+                    ForEach(0..<historyBars.count, id: \.self) { index in
+                        let normalized = isMounted ? historyBars[index] : 0.0
                         RoundedRectangle(cornerRadius: 2)
                             .fill(
                                 LinearGradient(
@@ -72,8 +76,8 @@ public struct ThroughputVisualizerView: View {
                                     endPoint: .bottom
                                 )
                             )
-                            .frame(width: 4.5, height: isMounted ? max(5, sampleBars[index] * 32) : 4)
-                            .animation(.spring(response: 0.35, dampingFraction: 0.65), value: sampleBars)
+                            .frame(width: 4.5, height: max(4, normalized * 32))
+                            .animation(.easeOut(duration: 0.25), value: historyBars)
                     }
                 }
                 .frame(height: 38)
@@ -87,12 +91,54 @@ public struct ThroughputVisualizerView: View {
             }
         }
         .ntfsCardStyle(cornerRadius: 12, padding: 16)
-        .onReceive(timer) { _ in
-            guard isMounted else { return }
-            readSpeed = Double.random(in: 390...495)
-            writeSpeed = Double.random(in: 290...375)
-            sampleBars = (0..<12).map { _ in CGFloat.random(in: 0.15...0.95) }
+        .onAppear {
+            resetBaseline()
         }
+        .onChange(of: bsdName) { _ in
+            resetBaseline()
+        }
+        .onChange(of: isMounted) { _ in
+            resetBaseline()
+        }
+        .onReceive(timer) { _ in
+            sampleRealHardwareThroughput()
+        }
+    }
+
+    private func resetBaseline() {
+        readSpeed = 0.0
+        writeSpeed = 0.0
+        isTransferring = false
+        historyBars = Array(repeating: 0.0, count: 12)
+        observedPeakMBps = 10.0
+        lastSnapshot = isMounted ? DiskIOStatsReader.sample(bsdName: bsdName) : nil
+    }
+
+    private func sampleRealHardwareThroughput() {
+        guard isMounted, !bsdName.isEmpty,
+              let current = DiskIOStatsReader.sample(bsdName: bsdName) else {
+            readSpeed = 0.0
+            writeSpeed = 0.0
+            isTransferring = false
+            return
+        }
+        guard let prev = lastSnapshot else {
+            lastSnapshot = current
+            return
+        }
+        let rate = DiskIOStatsReader.calculateRate(previous: prev, current: current)
+        lastSnapshot = current
+        readSpeed = rate.readMBPerSec
+        writeSpeed = rate.writeMBPerSec
+        isTransferring = rate.isActive
+
+        let total = rate.totalMBPerSec
+        if total > observedPeakMBps {
+            observedPeakMBps = total
+        }
+        let ratio = observedPeakMBps > 0 ? min(1.0, total / observedPeakMBps) : 0.0
+        historyBars.removeFirst()
+        historyBars.append(CGFloat(ratio))
     }
 
     private func speedCard(title: String, speed: String, color: Color, icon: String) -> some View {

@@ -32,8 +32,8 @@
 "error" = "Error";
 
 /* Menu Bar Empty State & Devices */
-"empty_state_title" = "No NTFS / ext drives connected";
-"empty_state_subtitle" = "Connect an NTFS or ext drive to\nget started";
+"empty_state_title" = "No NTFS drives connected";
+"empty_state_subtitle" = "Connect an NTFS drive to\nget started";
 "other_available_devices" = "Other available devices";
 
 /* Dirty Journal Warning & Dialog */
@@ -152,7 +152,7 @@
 /* Real-time I/O Throughput */
 "io_throughput_title" = "Real-time I/O Throughput";
 "io_write_speed" = "Write Speed";
-"io_peak_read" = "Peak Read";
+"io_peak_read" = "Read Speed";
 "io_transferring" = "High-speed Transferring";
 "io_idle" = "Idle";
 
@@ -253,7 +253,7 @@
 "about_version_desc_format" = "Version %@ · Apple Silicon Native Engine";
 "about_sip_desc" = "100% SIP Enabled (System Integrity Protection) · Zero KEXT";
 "third_party_group_title" = "Third-Party Open Source Libraries";
-"third_party_group_subtitle" = "THLNTFS 2.0 is built upon the following permissive (Apache-2.0 / MIT) pure Rust libraries, fully compliant with App Sandbox and Mac App Store guidelines:";
+"third_party_group_subtitle" = "THLNTFS is built upon the following permissive (Apache-2.0 / MIT) pure Rust libraries, fully compliant with App Sandbox and Mac App Store guidelines:";
 "view_license_file" = "View Third-Party License Notices";
 
 /* FSKit Extension Setup & Status */

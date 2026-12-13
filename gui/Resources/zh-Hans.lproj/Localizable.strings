@@ -32,8 +32,8 @@
 "error" = "错误";
 
 /* 菜单栏空状态与设备列表 */
-"empty_state_title" = "未连接 NTFS / ext 磁盘";
-"empty_state_subtitle" = "连接 NTFS 或 ext 磁盘以开始使用";
+"empty_state_title" = "未连接 NTFS 磁盘";
+"empty_state_subtitle" = "连接 NTFS 磁盘以开始使用";
 "other_available_devices" = "其他可用设备";
 
 /* 脏日志警告与弹窗 */
@@ -151,8 +151,8 @@
 
 /* 实时 I/O 吞吐量 */
 "io_throughput_title" = "实时 I/O 传输吞吐率";
-"io_write_speed" = "当前写入速率";
-"io_peak_read" = "峰值读取速率";
+"io_write_speed" = "实时写入速率";
+"io_peak_read" = "实时读取速率";
 "io_transferring" = "正在高速读写";
 "io_idle" = "空闲待机";
 
@@ -253,7 +253,7 @@
 "about_version_desc_format" = "版本 %@ · Apple Silicon 架构原生引擎";
 "about_sip_desc" = "100% 开启 SIP (System Integrity Protection) · 零 KEXT 内核扩展";
 "third_party_group_title" = "开源组件与第三方库";
-"third_party_group_subtitle" = "THLNTFS 2.0 引擎基于以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件构建，完全符合 App Store 与沙箱规范：";
+"third_party_group_subtitle" = "THLNTFS 引擎基于以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件构建，完全符合 App Store 与沙箱规范：";
 "view_license_file" = "查看第三方许可证声明文件";
 
 /* FSKit 系统扩展引导与状态 */

@@ -9,18 +9,39 @@ public protocol WorkspaceOpening {
 extension NSWorkspace: WorkspaceOpening {
     public func openPathInFinder(_ path: String) -> Bool {
         let url = URL(fileURLWithPath: path)
-        if NSWorkspace.shared.open(url) {
-            return true
+
+        let bookmarkKey = "thlntfs.bookmark.\(path)"
+        if let bookmarkData = UserDefaults.standard.data(forKey: bookmarkKey) {
+            var isStale = false
+            if let scoped = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ), scoped.path == path {
+                let started = scoped.startAccessingSecurityScopedResource()
+                let opened = NSWorkspace.shared.open(scoped)
+                if started { scoped.stopAccessingSecurityScopedResource() }
+                if opened { return true }
+            }
         }
-        if NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) {
-            return true
+
+        if !SystemDiskScanner.isSandboxed {
+            if NSWorkspace.shared.open(url) {
+                return true
+            }
+            if NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) {
+                return true
+            }
         }
+
+        // 沙盒内未持有该卷 Security-Scoped Bookmark 时，仅安全调用 activateFileViewerSelecting，避免触发权限拒绝弹窗
         NSWorkspace.shared.activateFileViewerSelecting([url])
         return true
     }
 }
 
-/// 在沙箱环境下通过原生 `NSWorkspace` 在访达中打开已挂载的 NTFS 卷。
+/// 在沙箱环境下通过原生 `NSWorkspace` 在访达中安全展示已挂载的 NTFS 卷。
 @MainActor
 public final class FinderOpener {
     private let workspace: any WorkspaceOpening

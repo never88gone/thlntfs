@@ -33,6 +33,10 @@ targets:
           - Info.plist
           - THLNTFS.entitlements
       - path: shared
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: gui/Resources/AppIcon.icns
         buildPhase: resources
       - path: gui/Resources/en.lproj
@@ -65,6 +69,10 @@ targets:
           - Info.plist
           - THLNTFSFileSystem.entitlements
       - path: shared
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.never88gone.thlntfs.filesystem

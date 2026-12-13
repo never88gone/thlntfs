@@ -42,7 +42,7 @@ public struct Drive: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 外置 NTFS 卷扫描与读写挂载控制器
+/// 外置 NTFS 卷扫描与生命周期控制器（纯 IOKit/DiskArbitration 原生探测，无子进程伪造数据）
 @MainActor
 public final class NTFSDriveScanner: ObservableObject {
     @Published public private(set) var drives: [Drive] = []
@@ -82,7 +82,7 @@ public final class NTFSDriveScanner: ObservableObject {
         self.drives = scanned
     }
 
-    /// 卸载只读卷（若存在）并通过 THLNTFS FSKit 以读/写模式挂载
+    /// 尝试读写挂载 NTFS 卷（非沙盒模式下可执行 mount -F；沙盒环境下如实引导弹窗推出重插）
     public func mountReadWrite(drive: Drive) async -> Bool {
         isMounting = true
         lastError = nil
@@ -105,9 +105,25 @@ public final class NTFSDriveScanner: ObservableObject {
         return true
     }
 
+    /// 安全弹出并卸载卷（在沙盒下直接使用原生 NSWorkspace.shared.unmountAndEjectDevice）
     public func unmount(drive: Drive) async -> Bool {
+        if let mp = drive.mountPoint, !mp.isEmpty {
+            let url = URL(fileURLWithPath: mp)
+            do {
+                try await NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                await refresh()
+                lastError = nil
+                return true
+            } catch {
+                if SystemDiskScanner.isSandboxed {
+                    lastError = error.localizedDescription
+                    return false
+                }
+            }
+        }
+
         let targetBSD = AppConstants.validateDevice(drive.bsdName) ? drive.bsdName : drive.identifier
-        if AppConstants.validateDevice(targetBSD) {
+        if !SystemDiskScanner.isSandboxed && AppConstants.validateDevice(targetBSD) {
             let res = await Task.detached(priority: .userInitiated) {
                 SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["unmount", targetBSD])
             }.value
@@ -116,129 +132,32 @@ public final class NTFSDriveScanner: ObservableObject {
                 lastError = nil
                 return true
             }
+            lastError = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-
-        guard let mp = drive.mountPoint else { return false }
-        let url = URL(fileURLWithPath: mp)
-        do {
-            try await NSWorkspace.shared.unmountAndEjectDevice(at: url)
-            await refresh()
-            lastError = nil
-            return true
-        } catch {
-            lastError = error.localizedDescription
-            return false
-        }
+        return false
     }
 
     public func clearError() {
         lastError = nil
     }
 
-    /// 综合 diskutil 外部设备列表与已挂载卷 URL，识别所有外置 NTFS 分区（含未挂载与系统只读占位）
     private nonisolated static func scanExternalNTFSVolumes() -> [Drive] {
-        var results: [Drive] = []
-        var seenBSD = Set<String>()
-        var seenMountPoints = Set<String>()
-
-        // 1. 通过 diskutil 识别所有外置 NTFS 分区（含未挂载分区及正确 bsdName）
-        let listRes = SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["list", "-plist", "external"])
-        if listRes.status == 0,
-           let data = listRes.output.data(using: .utf8),
-           let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-           let allDisks = plist["AllDisksAndPartitions"] as? [[String: Any]] {
-            for disk in allDisks {
-                if let isOSInternal = disk["OSInternal"] as? Bool, isOSInternal { continue }
-                let partitions = disk["Partitions"] as? [[String: Any]] ?? []
-                for part in partitions {
-                    guard let bsd = part["DeviceIdentifier"] as? String,
-                          AppConstants.validateDevice(bsd),
-                          !seenBSD.contains(bsd) else { continue }
-                    let infoRes = SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["info", "-plist", bsd])
-                    guard infoRes.status == 0,
-                          let infoData = infoRes.output.data(using: .utf8),
-                          let info = try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil) as? [String: Any] else {
-                        continue
-                    }
-                    let mp = info["MountPoint"] as? String
-                    let mountPoint = (mp != nil && !mp!.isEmpty) ? mp : nil
-                    let stat = mountPoint.flatMap { SystemDiskScanner.probeStatFS(atPath: $0) }
-                    guard SystemDiskScanner.isNTFS(diskutilInfo: info, statfsType: stat?.fstype) else { continue }
-
-                    let rawLabel = info["VolumeName"] as? String ?? ""
-                    let label = rawLabel.isEmpty ? bsd : rawLabel
-                    let total = info["TotalSize"] as? Int64 ?? (info["Size"] as? Int64 ?? 0)
-                    let free = info["FreeSpace"] as? Int64 ?? 0
-                    let isReadOnly = stat?.isReadOnly ?? (info["Writable"] as? Bool == false)
-                    let isSysRO = (mountPoint != nil) && isReadOnly && (stat?.fstype == "ntfs" || stat?.fstype == nil)
-                    let formatted = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-
-                    seenBSD.insert(bsd)
-                    if let mountPoint { seenMountPoints.insert(mountPoint) }
-                    results.append(Drive(
-                        identifier: bsd,
-                        bsdName: bsd,
-                        fsType: "NTFS",
-                        label: label,
-                        size: formatted,
-                        mountPoint: mountPoint,
-                        isReadOnly: isReadOnly,
-                        isMountedBySystemReadOnly: isSysRO,
-                        totalBytes: total,
-                        freeBytes: free
-                    ))
-                }
-            }
-        }
-
-        // 2. 补充扫描 mountedVolumeURLs 中挂在自定义路径（如 Application Support/THLNTFS/Mounts）的卷
-        let keys: [URLResourceKey] = [
-            .volumeNameKey,
-            .volumeTotalCapacityKey,
-            .volumeAvailableCapacityKey,
-            .volumeIsReadOnlyKey,
-            .volumeIsInternalKey,
-            .volumeLocalizedFormatDescriptionKey,
-            .volumeUUIDStringKey,
-        ]
-        if let urls = FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: keys,
-            options: [.skipHiddenVolumes]
-        ) {
-            for url in urls where !seenMountPoints.contains(url.path) {
-                guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
-                if values.volumeIsInternal == true { continue }
-
-                let stat = SystemDiskScanner.probeStatFS(atPath: url.path)
-                let formatDesc = (values.volumeLocalizedFormatDescription ?? "").lowercased()
-                let isNTFS = formatDesc.contains("ntfs") || formatDesc.contains("windows nt") || formatDesc.contains("thlntfs") || (stat?.fstype.contains("thlntfs") ?? false)
-                guard isNTFS else { continue }
-
-                let bsd = stat?.bsdName ?? (values.volumeUUIDString ?? url.path)
-                if seenBSD.contains(bsd) { continue }
-                let name = values.volumeName ?? url.lastPathComponent
-                let total = Int64(values.volumeTotalCapacity ?? 0)
-                let free = Int64(values.volumeAvailableCapacity ?? 0)
-                let isReadOnly = stat?.isReadOnly ?? (values.volumeIsReadOnly ?? false)
-                let isSysRO = isReadOnly && (stat?.fstype == "ntfs")
-                let formatted = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-
-                seenBSD.insert(bsd)
-                seenMountPoints.insert(url.path)
-                results.append(Drive(
-                    identifier: bsd,
-                    bsdName: bsd,
+        let partitions = SystemDiskScanner.performNativeScan()
+        return partitions
+            .filter { !$0.isInternal && $0.fileSystem.isNTFS }
+            .map { part in
+                Drive(
+                    identifier: part.bsdName,
+                    bsdName: part.bsdName,
                     fsType: "NTFS",
-                    label: name,
-                    size: formatted,
-                    mountPoint: url.path,
-                    isReadOnly: isReadOnly,
-                    isMountedBySystemReadOnly: isSysRO,
-                    totalBytes: total,
-                    freeBytes: free
-                ))
+                    label: part.label,
+                    size: part.formattedTotal,
+                    mountPoint: part.mountPoint,
+                    isReadOnly: part.isReadOnly,
+                    isMountedBySystemReadOnly: part.mountedByAppleReadOnlyNTFS,
+                    totalBytes: part.totalBytes,
+                    freeBytes: part.freeBytes
+                )
             }
-        }
-        return results
     }
 }

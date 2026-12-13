@@ -77,15 +77,22 @@ public struct DriveRow: View {
             if isMounted {
                 VStack(spacing: 6) {
                     if drive.isReadOnly {
-                        Button(action: onMount) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "pencil.and.outline")
-                                    .font(.system(size: 11, weight: .medium))
-                                Text(isChinese ? "切换为读/写挂载" : "Remount Read/Write")
+                        if SystemDiskScanner.isSandboxed {
+                            Text(isChinese ? "当前受系统只读保护，点击卸载后重新插拔即可自动读写" : "Read-only by system. Unmount and reconnect for native Read/Write")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Button(action: onMount) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "pencil.and.outline")
+                                        .font(.system(size: 11, weight: .medium))
+                                    Text(isChinese ? "切换为读/写挂载" : "Remount Read/Write")
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.glassNeutral(colorScheme: colorScheme))
                         }
-                        .buttonStyle(.glassNeutral(colorScheme: colorScheme))
                     }
 
                     HStack(spacing: 6) {
@@ -114,7 +121,7 @@ public struct DriveRow: View {
                 }
             } else {
                 Button(action: onMount) {
-                    Text(L10n.quickMount(isChinese: isChinese))
+                    Text(SystemDiskScanner.isSandboxed ? (isChinese ? "在磁盘工具中装载" : "Open Disk Utility") : L10n.quickMount(isChinese: isChinese))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassNeutral(colorScheme: colorScheme))
