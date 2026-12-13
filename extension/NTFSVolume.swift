@@ -1,14 +1,18 @@
 import Foundation
 import FSKit
+import os.log
+
+private let fsLog = Logger(subsystem: "com.never88gone.thlntfs.filesystem", category: "NTFSVolume")
 
 /// FSKit 卷操作核心实现（全面支持挂载、卸载、目录枚举、属性读写、内容读写与增删改）
-final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations, FSVolume.PathConfOperations, FSVolume.OpenCloseOperations, FSVolume.AccessCheckOperations, FSVolume.RenameOperations {
+final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations, FSVolume.PathConfOperations, FSVolume.RenameOperations {
     private let device: BlockDeviceIO
     private var handle: OpaquePointer?
     private let stateLock = NSLock()
     private let isReadOnlyRequested: Bool
     private var isVolumeReadOnly: Bool
     private var cachedClusterSize: Int = 4096
+    private var itemsByRecord: [UInt64: NTFSItem] = [:]
 
     init(volumeID: FSVolume.Identifier, volumeName: FSFileName, device: BlockDeviceIO, readOnly: Bool) {
         self.device = device
@@ -25,10 +29,23 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         stateLock.lock()
         let h = handle
         handle = nil
+        itemsByRecord.removeAll()
         stateLock.unlock()
         if let h {
             thlntfs_volume_unmount(h)
         }
+    }
+
+    private func cachedOrNewItem(recordNumber: UInt64, itemType: FSItem.ItemType, virtualPath: String) -> NTFSItem {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if let existing = itemsByRecord[recordNumber] {
+            existing.updateVirtualPath(virtualPath)
+            return existing
+        }
+        let item = NTFSItem(recordNumber: recordNumber, itemType: itemType, virtualPath: virtualPath)
+        itemsByRecord[recordNumber] = item
+        return item
     }
 
     private func requireHandle() throws -> OpaquePointer {
@@ -88,9 +105,6 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     var truncatesLongNames: Bool { false }
     var maximumFileSizeInBits: Int { 48 }
 
-    @available(macOS 26.0, *)
-    var enableOpenUnlinkEmulation: Bool { true }
-
     @available(macOS 26.4, *)
     var requestedMountOptions: FSVolume.MountOptions {
         stateLock.lock()
@@ -125,6 +139,21 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     }
 
     func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
+        if let ntfsItem = item as? NTFSItem {
+            stateLock.lock()
+            if #available(macOS 27.0, *) {
+                _ = ntfsItem.tryReclaim {
+                    if self.itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
+                        self.itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
+                    }
+                }
+            } else {
+                if itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
+                    itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
+                }
+            }
+            stateLock.unlock()
+        }
         replyHandler(nil)
     }
 
@@ -154,7 +183,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         }
         stateLock.unlock()
 
-        let root = NTFSItem(recordNumber: THLNTFS_ROOT_RECORD, itemType: .directory, virtualPath: "/")
+        let root = cachedOrNewItem(recordNumber: THLNTFS_ROOT_RECORD, itemType: .directory, virtualPath: "/")
         replyHandler(root, nil)
     }
 
@@ -185,7 +214,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             case UInt8(THLNTFS_FT_SYMLINK.rawValue): .symlink
             default: .file
             }
-            let child = NTFSItem(
+            let child = cachedOrNewItem(
                 recordNumber: rawAttr.record_number,
                 itemType: itemType,
                 virtualPath: dir.childPath(named: matchedName)
@@ -219,7 +248,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             }
             let childPath = dir.childPath(named: nameStr)
             try? RustNTFSBridge.applyAttributes(newAttributes, toPath: childPath, onVolume: vol)
-            let created = NTFSItem(
+            let created = cachedOrNewItem(
                 recordNumber: UInt64(rec),
                 itemType: type,
                 virtualPath: childPath
@@ -264,6 +293,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                 return
             }
             srcItem.updateVirtualPath(dstDir.childPath(named: newStr))
+            _ = thlntfs_volume_sync(vol)
             replyHandler(FSFileName(string: newStr), nil)
         } catch {
             replyHandler(nil, error)
@@ -272,20 +302,31 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
 
     func removeItem(_ item: FSItem, named name: FSFileName, fromDirectory directory: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
         guard let ntfsItem = item as? NTFSItem else {
+            fsLog.error("removeItem invalid item")
             replyHandler(NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL)))
             return
         }
+        let targetPath: String = {
+            if let parentDir = directory as? NTFSItem, let nameStr = name.string {
+                return parentDir.childPath(named: nameStr)
+            }
+            return ntfsItem.virtualPath
+        }()
         do {
             let vol = try requireHandle()
-            let rc = ntfsItem.virtualPath.withCString { cPath in
+            let rc = targetPath.withCString { cPath in
                 thlntfs_remove_item(vol, cPath, ntfsItem.itemType == .directory)
             }
-            guard rc == 0 else {
-                replyHandler(RustNTFSBridge.lastPOSIXError())
+            if rc != 0 {
+                let err = RustNTFSBridge.lastPOSIXError()
+                fsLog.error("removeItem failed path=\(targetPath, privacy: .public) isDir=\(ntfsItem.itemType == .directory) err=\(err.localizedDescription, privacy: .public)")
+                replyHandler(err)
                 return
             }
+            _ = thlntfs_volume_sync(vol)
             replyHandler(nil)
         } catch {
+            fsLog.error("removeItem exception=\(error.localizedDescription, privacy: .public)")
             replyHandler(error)
         }
     }
@@ -466,46 +507,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         }
     }
 
-    // MARK: - FSVolume.OpenCloseOperations, AccessCheckOperations & RenameOperations
-
-    func openItem(_ item: FSItem, modes: FSVolume.OpenModes, replyHandler: @escaping ((any Error)?) -> Void) {
-        if modes.contains(.write) {
-            stateLock.lock()
-            let ro = isVolumeReadOnly
-            stateLock.unlock()
-            if ro {
-                replyHandler(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS)))
-                return
-            }
-        }
-        replyHandler(nil)
-    }
-
-    func closeItem(_ item: FSItem, modes: FSVolume.OpenModes, replyHandler: @escaping ((any Error)?) -> Void) {
-        if !modes.contains(.write), let vol = try? requireHandle() {
-            stateLock.lock()
-            let ro = isVolumeReadOnly
-            stateLock.unlock()
-            if !ro {
-                _ = thlntfs_volume_sync(vol)
-            }
-        }
-        replyHandler(nil)
-    }
-
-    func checkAccess(to theItem: FSItem, requestedAccess access: FSVolume.AccessMask, replyHandler: @escaping (Bool, (any Error)?) -> Void) {
-        stateLock.lock()
-        let ro = isVolumeReadOnly
-        stateLock.unlock()
-        if ro {
-            let writeMask: FSVolume.AccessMask = [.writeData, .appendData, .addFile, .addSubdirectory, .delete, .deleteChild, .writeAttributes, .writeXattr, .writeSecurity]
-            if !access.intersection(writeMask).isEmpty {
-                replyHandler(false, nil)
-                return
-            }
-        }
-        replyHandler(true, nil)
-    }
+    // MARK: - FSVolume.RenameOperations
 
     func setVolumeName(_ name: FSFileName, replyHandler: @escaping (FSFileName?, (any Error)?) -> Void) {
         guard let label = name.string else {

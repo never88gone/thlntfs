@@ -169,6 +169,28 @@ fn full_ntfs_lifecycle_over_callbacks() {
     let found_attr = unsafe { found_attr.assume_init() };
     assert_eq!(found_attr.size, 10240);
 
+    // 7b. 测试删除文件与空目录
+    let unlink_target = CString::new("todelete.txt").unwrap();
+    let mut del_attr = std::mem::MaybeUninit::<ThlntfsAttr>::zeroed();
+    assert!(thlntfs_create_item(vol, parent_dir.as_ptr(), unlink_target.as_ptr(), false, del_attr.as_mut_ptr()) > 5);
+    let del_full = CString::new("/Documents/todelete.txt").unwrap();
+    assert_eq!(thlntfs_remove_item(vol, del_full.as_ptr(), false), 0, "unlink failed: {:?}", unsafe { CStr::from_ptr(thlntfs_last_error()) });
+    let mut chk_attr = std::mem::MaybeUninit::<ThlntfsAttr>::zeroed();
+    assert_ne!(
+        thlntfs_lookup_in_dir(vol, dir_rec as u64, unlink_target.as_ptr(), found_entry.as_mut_ptr(), chk_attr.as_mut_ptr()),
+        0,
+        "file must disappear after unlink"
+    );
+    let temp_dir_name = CString::new("EmptyDir").unwrap();
+    assert!(thlntfs_create_item(vol, root.as_ptr(), temp_dir_name.as_ptr(), true, chk_attr.as_mut_ptr()) > 5);
+    let temp_dir_full = CString::new("/EmptyDir").unwrap();
+    assert_eq!(thlntfs_remove_item(vol, temp_dir_full.as_ptr(), true), 0, "rmdir failed: {:?}", unsafe { CStr::from_ptr(thlntfs_last_error()) });
+    assert_ne!(
+        thlntfs_lookup_in_dir(vol, THLNTFS_ROOT_RECORD, temp_dir_name.as_ptr(), found_entry.as_mut_ptr(), chk_attr.as_mut_ptr()),
+        0,
+        "dir must disappear after rmdir"
+    );
+
     // 8. 统计卷空间
     let mut stats = std::mem::MaybeUninit::<ThlntfsVolumeStats>::zeroed();
     assert_eq!(thlntfs_volume_stats(vol, stats.as_mut_ptr()), 0);
