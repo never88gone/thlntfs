@@ -24,6 +24,11 @@
 	<dict>
 		<key>EXExtensionPointIdentifier</key>
 		<string>com.apple.fskit.fsmodule</string>
+		<key>FSCheckOptionSyntax</key>
+		<dict>
+			<key>shortOptions</key>
+			<string>ny</string>
+		</dict>
 		<key>FSMediaTypes</key>
 		<dict>
 			<key>EBD0A0A2-B9E5-4433-87C0-68B6B72699C7</key>
@@ -36,7 +41,7 @@
 					<true/>
 				</dict>
 				<key>FSProbeOrder</key>
-				<integer>2000</integer>
+				<integer>500</integer>
 			</dict>
 			<key>Windows_NTFS</key>
 			<dict>
@@ -48,7 +53,7 @@
 					<true/>
 				</dict>
 				<key>FSProbeOrder</key>
-				<integer>1500</integer>
+				<integer>500</integer>
 			</dict>
 			<key>Partitionless</key>
 			<dict>
@@ -60,7 +65,7 @@
 					<true/>
 				</dict>
 				<key>FSProbeOrder</key>
-				<integer>4000</integer>
+				<integer>1000</integer>
 			</dict>
 		</dict>
 		<key>FSPersonalities</key>
@@ -73,6 +78,10 @@
 				<string>Windows_NTFS</string>
 				<key>FSFormatMinimumSize</key>
 				<integer>4194304</integer>
+				<key>FSRepairArguments</key>
+				<string>-y</string>
+				<key>FSVerificationArguments</key>
+				<string>-n</string>
 			</dict>
 		</dict>
 		<key>FSShortName</key>

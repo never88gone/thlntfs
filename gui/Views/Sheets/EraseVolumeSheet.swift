@@ -146,7 +146,8 @@ public struct EraseVolumeSheet: View {
                                 partition: partition,
                                 newLabel: newVolumeName,
                                 clusterSize: allocationUnitSize,
-                                quickFormat: isQuickFormat
+                                quickFormat: isQuickFormat,
+                                targetFileSystem: selectedFileSystem
                             )
                         }
                     }

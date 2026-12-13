@@ -2,16 +2,18 @@ import Foundation
 import FSKit
 
 /// FSKit 卷操作核心实现（全面支持挂载、卸载、目录枚举、属性读写、内容读写与增删改）
-final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations, FSVolume.PathConfOperations {
+final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperations, FSVolume.PathConfOperations, FSVolume.OpenCloseOperations, FSVolume.AccessCheckOperations, FSVolume.RenameOperations {
     private let device: BlockDeviceIO
     private var handle: OpaquePointer?
     private let stateLock = NSLock()
     private let isReadOnlyRequested: Bool
+    private var isVolumeReadOnly: Bool
     private var cachedClusterSize: Int = 4096
 
     init(volumeID: FSVolume.Identifier, volumeName: FSFileName, device: BlockDeviceIO, readOnly: Bool) {
         self.device = device
         self.isReadOnlyRequested = readOnly || !device.isWritable
+        self.isVolumeReadOnly = self.isReadOnlyRequested
         super.init(volumeID: volumeID, volumeName: volumeName)
     }
 
@@ -86,6 +88,17 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     var truncatesLongNames: Bool { false }
     var maximumFileSizeInBits: Int { 48 }
 
+    @available(macOS 26.0, *)
+    var enableOpenUnlinkEmulation: Bool { true }
+
+    @available(macOS 26.4, *)
+    var requestedMountOptions: FSVolume.MountOptions {
+        stateLock.lock()
+        let ro = isVolumeReadOnly
+        stateLock.unlock()
+        return ro ? .readOnly : []
+    }
+
     func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
         replyHandler(nil)
     }
@@ -120,8 +133,9 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     func activate(options: FSTaskOptions, replyHandler: @escaping (FSItem?, (any Error)?) -> Void) {
         let forceRO = isReadOnlyRequested || options.taskOptions.contains("--rdonly") || options.taskOptions.contains("-r")
         var cfg = device.makeConfig(allowWrite: !forceRO)
-        var volPtr = thlntfs_volume_mount(&cfg, forceRO, false)
-        // 若因 Windows 脏标志拒绝 RW 挂载，自动安全回退只读模式保证数据零风险可读
+        // 默认开启 $LogFile 安全日志回放，避免 Windows 非正常弹出后直接降级只读
+        var volPtr = thlntfs_volume_mount(&cfg, forceRO, !forceRO)
+        // 若因严重脏标志仍拒绝 RW 挂载，安全回退只读保护原盘数据
         if volPtr == nil && !forceRO {
             var roCfg = device.makeConfig(allowWrite: false)
             volPtr = thlntfs_volume_mount(&roCfg, true, false)
@@ -133,6 +147,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
 
         stateLock.lock()
         self.handle = mounted
+        self.isVolumeReadOnly = forceRO || thlntfs_volume_is_readonly(mounted)
         var probe = thlntfs_probe_info_t()
         if thlntfs_probe(&cfg, &probe) == 0 {
             self.cachedClusterSize = Int(max(512, probe.cluster_size))
@@ -202,10 +217,12 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                 replyHandler(nil, nil, RustNTFSBridge.lastPOSIXError(fallback: .EIO))
                 return
             }
+            let childPath = dir.childPath(named: nameStr)
+            try? RustNTFSBridge.applyAttributes(newAttributes, toPath: childPath, onVolume: vol)
             let created = NTFSItem(
                 recordNumber: UInt64(rec),
                 itemType: type,
-                virtualPath: dir.childPath(named: nameStr)
+                virtualPath: childPath
             )
             replyHandler(created, FSFileName(string: nameStr), nil)
         } catch {
@@ -300,50 +317,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         }
         do {
             let vol = try requireHandle()
-            let path = ntfsItem.virtualPath
-            if newAttributes.isValid(.size) {
-                let rc = path.withCString { cPath in
-                    thlntfs_truncate_path(vol, cPath, newAttributes.size)
-                }
-                guard rc >= 0 else {
-                    replyHandler(nil, RustNTFSBridge.lastPOSIXError())
-                    return
-                }
-                newAttributes.consumedAttributes.insert(.size)
-            }
-
-            let hasTimes = newAttributes.isValid(.accessTime) ||
-                newAttributes.isValid(.modifyTime) ||
-                newAttributes.isValid(.changeTime) ||
-                newAttributes.isValid(.birthTime)
-            if hasTimes {
-                var aSec: Int64 = Int64(newAttributes.accessTime.tv_sec)
-                var mSec: Int64 = Int64(newAttributes.modifyTime.tv_sec)
-                var cSec: Int64 = Int64(newAttributes.changeTime.tv_sec)
-                var crSec: Int64 = Int64(newAttributes.birthTime.tv_sec)
-                let rc = path.withCString { cPath in
-                    withUnsafePointer(to: &aSec) { ap in
-                        withUnsafePointer(to: &mSec) { mp in
-                            withUnsafePointer(to: &cSec) { cp in
-                                withUnsafePointer(to: &crSec) { crp in
-                                    thlntfs_set_times_path(
-                                        vol,
-                                        cPath,
-                                        newAttributes.isValid(.accessTime) ? ap : nil,
-                                        newAttributes.isValid(.modifyTime) ? mp : nil,
-                                        newAttributes.isValid(.changeTime) ? cp : nil,
-                                        newAttributes.isValid(.birthTime) ? crp : nil
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                guard rc == 0 else {
-                    replyHandler(nil, RustNTFSBridge.lastPOSIXError())
-                    return
-                }
-            }
+            try RustNTFSBridge.applyAttributes(newAttributes, toPath: ntfsItem.virtualPath, onVolume: vol)
 
             var rawAttr = thlntfs_attr_t()
             guard thlntfs_stat_record(vol, ntfsItem.recordNumber, &rawAttr) == 0 else {
@@ -489,6 +463,67 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             replyHandler(Int(written), nil)
         } catch {
             replyHandler(0, error)
+        }
+    }
+
+    // MARK: - FSVolume.OpenCloseOperations, AccessCheckOperations & RenameOperations
+
+    func openItem(_ item: FSItem, modes: FSVolume.OpenModes, replyHandler: @escaping ((any Error)?) -> Void) {
+        if modes.contains(.write) {
+            stateLock.lock()
+            let ro = isVolumeReadOnly
+            stateLock.unlock()
+            if ro {
+                replyHandler(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS)))
+                return
+            }
+        }
+        replyHandler(nil)
+    }
+
+    func closeItem(_ item: FSItem, modes: FSVolume.OpenModes, replyHandler: @escaping ((any Error)?) -> Void) {
+        if !modes.contains(.write), let vol = try? requireHandle() {
+            stateLock.lock()
+            let ro = isVolumeReadOnly
+            stateLock.unlock()
+            if !ro {
+                _ = thlntfs_volume_sync(vol)
+            }
+        }
+        replyHandler(nil)
+    }
+
+    func checkAccess(to theItem: FSItem, requestedAccess access: FSVolume.AccessMask, replyHandler: @escaping (Bool, (any Error)?) -> Void) {
+        stateLock.lock()
+        let ro = isVolumeReadOnly
+        stateLock.unlock()
+        if ro {
+            let writeMask: FSVolume.AccessMask = [.writeData, .appendData, .addFile, .addSubdirectory, .delete, .deleteChild, .writeAttributes, .writeXattr, .writeSecurity]
+            if !access.intersection(writeMask).isEmpty {
+                replyHandler(false, nil)
+                return
+            }
+        }
+        replyHandler(true, nil)
+    }
+
+    func setVolumeName(_ name: FSFileName, replyHandler: @escaping (FSFileName?, (any Error)?) -> Void) {
+        guard let label = name.string else {
+            replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL)))
+            return
+        }
+        do {
+            let vol = try requireHandle()
+            let rc = label.withCString { cLabel in
+                thlntfs_set_volume_label(vol, cLabel)
+            }
+            guard rc == 0 else {
+                replyHandler(nil, RustNTFSBridge.lastPOSIXError())
+                return
+            }
+            replyHandler(FSFileName(string: label), nil)
+        } catch {
+            replyHandler(nil, error)
         }
     }
 }

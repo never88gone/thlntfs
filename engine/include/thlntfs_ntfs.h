@@ -180,6 +180,8 @@ int thlntfs_mkfs(const thlntfs_blockdev_cfg_t *cfg,
                  uint32_t cluster_size,
                  const char *label);
 
+int thlntfs_set_volume_label(thlntfs_volume_t *vol, const char *new_label);
+
 #ifdef __cplusplus
 }
 #endif

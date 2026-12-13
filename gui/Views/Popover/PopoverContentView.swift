@@ -82,11 +82,22 @@ public struct PopoverContentView: View {
                 DriveListView(
                     drives: driveScanner.drives,
                     isChineseOverride: settings.isChinese,
-                    onMount: { _ in
-                        extensionManager.openSystemExtensionSettings()
+                    onMount: { drive in
+                        Task {
+                            await extensionManager.refreshStatus()
+                            if !extensionManager.isReady {
+                                extensionManager.openSystemExtensionSettings()
+                                return
+                            }
+                            _ = await driveScanner.mountReadWrite(drive: drive)
+                            syncAppState(for: driveScanner.drives)
+                        }
                     },
                     onUnmount: { drive in
-                        Task { await driveScanner.unmount(drive: drive) }
+                        Task {
+                            _ = await driveScanner.unmount(drive: drive)
+                            syncAppState(for: driveScanner.drives)
+                        }
                     },
                     onOpenFinder: { drive in
                         let state: MountState = drive.isReadOnly ? .mountedReadOnly : .mountedReadWrite
@@ -95,10 +106,21 @@ public struct PopoverContentView: View {
                 )
             }
 
+            if driveScanner.isMounting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(settings.isChinese ? "正在以读/写模式挂载…" : "Mounting read/write…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             if let errorMessage = driveScanner.lastError {
                 Text(errorMessage)
                     .font(.caption)
                     .foregroundStyle(Color.ntfsRed)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
             Divider()
@@ -126,7 +148,7 @@ public struct PopoverContentView: View {
                 .foregroundColor(extensionManager.isReady ? Color.ntfsGreen : Color.ntfsBlue)
             Text(
                 extensionManager.isReady
-                ? (settings.isChinese ? "FSKit 系统扩展已就绪（只读/读写由系统原生托管）" : "FSKit Extension Ready (Native macOS Integration)")
+                ? (settings.isChinese ? "THLNTFS 读写驱动已就绪" : "THLNTFS Read/Write Driver Ready")
                 : (settings.isChinese ? "正在检测 FSKit 文件系统扩展状态…" : "Checking FSKit extension status…")
             )
             .font(.system(size: 10.5))

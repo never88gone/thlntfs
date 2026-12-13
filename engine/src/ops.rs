@@ -43,8 +43,9 @@ pub(crate) fn stat_to_attr(record_number: u64, cluster_size: u32, s: &Stat) -> T
     };
 
     let readonly = s.file_attributes & FILE_ATTRIBUTE_READONLY != 0;
+    // Windows 目录常带 FILE_ATTRIBUTE_READONLY 以标识自定义视图，不应阻断目录写入
     let mode: u16 = if s.is_dir {
-        if readonly { 0o555 } else { 0o755 }
+        0o755
     } else if file_type == THLNTFS_FT_SYMLINK {
         0o777
     } else if readonly {
@@ -234,6 +235,8 @@ pub extern "C" fn thlntfs_readdir(
                 return -1;
             }
         };
+        // 必须先释放卷互斥锁再触发 C/Swift 回调，防止回调调用 thlntfs_stat_record 时不可重入死锁
+        drop(io);
         // 按 UTF-8 稳定排序确保增量 cookie 分页不重不漏
         entries.sort_by(|a, b| a.name.cmp(&b.name));
 

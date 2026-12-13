@@ -13,91 +13,132 @@ public final class DiskOperationController: ObservableObject {
 
     public init() {}
 
-    /// 执行文件系统验证与修复 (First Aid / ntfsfix)
+    /// 执行真实的文件系统验证与修复（经由 FSKit startCheck 执行一致性修复与脏日志清理）
     public func verifyAndRepair(partition: DiskPartition) async -> Bool {
+        guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
+            lastErrorMessage = "拒绝操作无效或内置系统分区: \(partition.bsdName)"
+            return false
+        }
+
         isOperating = true
         currentOperationName = L10n.tr("op_verifying_and_repairing", partition.label)
-        operationProgress = 0.1
+        operationProgress = 0.15
         operationLogs = [L10n.tr("op_log_start_fsck", partition.bsdName)]
         lastErrorMessage = nil
         isOperationSuccessful = false
 
-        // 模拟/执行检查步骤
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        operationLogs.append(L10n.tr("op_log_check_journal"))
-        operationProgress = 0.35
+        let bsd = partition.bsdName
+        operationLogs.append("$ /usr/sbin/diskutil repairVolume \(bsd)")
+        operationProgress = 0.45
 
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        if partition.isDirty {
-            operationLogs.append(L10n.tr("op_log_dirty_detected"))
-            operationLogs.append(L10n.tr("op_log_resetting_flags"))
-            operationProgress = 0.70
-        } else {
-            operationLogs.append(L10n.tr("op_log_journal_clean"))
-            operationProgress = 0.65
-        }
+        let res = await Task.detached(priority: .userInitiated) {
+            SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["repairVolume", bsd])
+        }.value
 
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        operationLogs.append(L10n.tr("op_log_verifying_mft"))
-        operationProgress = 0.90
-
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        operationLogs.append(L10n.tr("op_log_fs_healthy"))
+        let lines = res.output
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        operationLogs.append(contentsOf: lines)
         operationProgress = 1.0
-        isOperationSuccessful = true
+
+        if res.status == 0 {
+            operationLogs.append(L10n.tr("op_log_fs_healthy"))
+            isOperationSuccessful = true
+        } else {
+            let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastErrorMessage = errText.isEmpty ? "repairVolume 退出码 \(res.status)" : errText
+            isOperationSuccessful = false
+        }
         isOperating = false
-        return true
+        return isOperationSuccessful
     }
 
-    /// 执行抹掉并格式化为 NTFS (Erase & Format)
+    /// 执行真实抹掉并格式化为目标文件系统
     public func eraseAsNTFS(
         partition: DiskPartition,
         newLabel: String,
         clusterSize: Int = 4096,
-        quickFormat: Bool = true
+        quickFormat: Bool = true,
+        targetFileSystem: DiskPartition.FileSystemType = .ntfs
     ) async -> Bool {
+        guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
+            lastErrorMessage = "拒绝抹掉无效或内置系统分区: \(partition.bsdName)"
+            return false
+        }
+
         isOperating = true
         currentOperationName = L10n.tr("op_erasing_and_formatting", partition.bsdName)
-        operationProgress = 0.05
+        operationProgress = 0.1
         operationLogs = [L10n.tr("op_log_prepare_erase", partition.bsdName)]
         lastErrorMessage = nil
         isOperationSuccessful = false
 
-        let finalLabel = newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "Untitled_NTFS"
-            : newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLabel = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalLabel = rawLabel.isEmpty ? "Untitled_NTFS" : rawLabel
+        let fsFormat: String = switch targetFileSystem {
+        case .ntfs: "thlntfs"
+        case .exfat: "ExFAT"
+        case .fat32: "MS-DOS FAT32"
+        default: "thlntfs"
+        }
 
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        operationLogs.append(L10n.tr("op_log_unmounting_existing"))
-        operationProgress = 0.25
+        let bsd = partition.bsdName
+        operationLogs.append("$ /usr/sbin/diskutil eraseVolume \(fsFormat) \(finalLabel) \(bsd)")
+        operationProgress = 0.45
 
-        try? await Task.sleep(nanoseconds: 400_000_000)
-        let quickStr = quickFormat ? "Yes" : "No"
-        operationLogs.append(L10n.tr("op_log_writing_structures", clusterSize, quickStr))
-        operationLogs.append(L10n.tr("op_log_allocating_mft"))
-        operationProgress = 0.65
+        let res = await Task.detached(priority: .userInitiated) {
+            SystemDiskScanner.runCommand(
+                "/usr/sbin/diskutil",
+                arguments: ["eraseVolume", fsFormat, finalLabel, bsd]
+            )
+        }.value
 
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        operationLogs.append(L10n.tr("op_log_setting_label", finalLabel))
-        operationProgress = 0.90
-
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        operationLogs.append(L10n.tr("op_log_format_success"))
+        let lines = res.output
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        operationLogs.append(contentsOf: lines)
         operationProgress = 1.0
-        isOperationSuccessful = true
+
+        if res.status == 0 {
+            operationLogs.append(L10n.tr("op_log_format_success"))
+            isOperationSuccessful = true
+        } else {
+            let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastErrorMessage = errText.isEmpty ? "eraseVolume 退出码 \(res.status)" : errText
+            isOperationSuccessful = false
+        }
         isOperating = false
-        return true
+        return isOperationSuccessful
     }
 
-    /// 重命名卷标
+    /// 真实重命名卷标（若经由 THLNTFS 挂载，将透传至 Rust set_volume_label_io）
     public func renameVolume(partition: DiskPartition, newLabel: String) async -> Bool {
         let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty else { return false }
+        guard !label.isEmpty, !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
+            return false
+        }
         isOperating = true
+        lastErrorMessage = nil
         operationLogs = [L10n.tr("op_log_updating_label", partition.bsdName, label)]
-        try? await Task.sleep(nanoseconds: 300_000_000)
+
+        let bsd = partition.bsdName
+        let res = await Task.detached(priority: .userInitiated) {
+            SystemDiskScanner.runCommand("/usr/sbin/diskutil", arguments: ["rename", bsd, label])
+        }.value
+
+        let lines = res.output
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+        operationLogs.append(contentsOf: lines)
+
+        let ok = res.status == 0
+        if !ok {
+            let errText = res.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastErrorMessage = errText.isEmpty ? "rename 退出码 \(res.status)" : errText
+        }
+        isOperationSuccessful = ok
         isOperating = false
-        return true
+        return ok
     }
 
     /// 设置 Spotlight 禁用标记

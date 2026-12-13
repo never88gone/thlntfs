@@ -38,8 +38,27 @@ public struct VolumeActionBarView: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            // 挂载 / 卸载主按钮 (带有醒目品牌色彩与微阴影)
+            // 挂载 / 切换为读/写 / 卸载主按钮
             if partition.isMounted {
+                if partition.fileSystem.isNTFS && partition.isReadOnly && !partition.isInternal {
+                    Button(action: onMount) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "pencil.and.outline")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(isChinese ? "切换为读/写" : "Enable Read/Write")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.ntfsBlue)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                        .shadow(color: Color.ntfsBlue.opacity(0.3), radius: 4, x: 0, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("切换为读/写")
+                }
+
                 Button(action: onUnmount) {
                     HStack(spacing: 6) {
                         Image(systemName: "eject.fill")

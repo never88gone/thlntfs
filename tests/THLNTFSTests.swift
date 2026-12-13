@@ -162,7 +162,29 @@ final class RustEngineABITests: XCTestCase {
         XCTAssertEqual(readLen, Int64(payload.count))
         XCTAssertEqual(readBuf, payload)
 
-        // 6. Verify volume via fsck
+        // 6. Rename volume label via C ABI and verify probe reflects it
+        let renameVolRc = "NEWLABEL".withCString { newPtr in
+            thlntfs_set_volume_label(vol, newPtr)
+        }
+        XCTAssertEqual(renameVolRc, 0)
+        var renamedProbe = thlntfs_probe_info_t()
+        XCTAssertEqual(thlntfs_probe(&cfg, &renamedProbe), 0)
+        let updatedLabel = withUnsafeBytes(of: renamedProbe.volume_name) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        XCTAssertEqual(updatedLabel, "NEWLABEL")
+
+        // 7. Create directory and file inside directory, then verify writable 0755 mode
+        var dirAttr = thlntfs_attr_t()
+        let mkdirRc = "/".withCString { parentPtr in
+            "Docs".withCString { namePtr in
+                thlntfs_create_item(vol, parentPtr, namePtr, true, &dirAttr)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(mkdirRc, 0)
+        XCTAssertEqual(dirAttr.mode & 0o700, 0o700)
+
+        // 8. Verify volume via fsck
         var dirtyCleared: UInt8 = 0
         XCTAssertEqual(thlntfs_fsck(&cfg, true, &dirtyCleared), 0)
     }
@@ -174,5 +196,30 @@ final class UnifiedConfigAndVersionTests: XCTestCase {
         XCTAssertEqual(pv.release, "1.0.0")
         XCTAssertNotNil(pv.build.range(of: #"^\d{9}$"#, options: .regularExpression), "Unexpected build number: \(pv.build)")
         XCTAssertEqual(L10n.appName(isChinese: true), Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+    }
+
+    func testEmbeddedExtensionHasHigherProbePriorityThanAppleReadOnlyNTFS() throws {
+        let extURL = Bundle.main.builtInPlugInsURL?
+            .deletingLastPathComponent()
+            .appendingPathComponent("Extensions/THLNTFSFileSystem.appex/Contents/Info.plist")
+        let plistURL = try XCTUnwrap(extURL)
+        let data = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let attrs = try XCTUnwrap(plist["EXAppExtensionAttributes"] as? [String: Any])
+        let mediaTypes = try XCTUnwrap(attrs["FSMediaTypes"] as? [String: [String: Any]])
+        let winOrder = try XCTUnwrap(mediaTypes["Windows_NTFS"]?["FSProbeOrder"] as? Int)
+        let gptOrder = try XCTUnwrap(mediaTypes["EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"]?["FSProbeOrder"] as? Int)
+        XCTAssertLessThan(winOrder, 1000)
+        XCTAssertLessThan(gptOrder, 2000)
+    }
+
+    func testNTFSDetectionDistinguishesTHLNTFSFromExFAT() {
+        let thlntfsDiskutilMistypedAsExFAT: [String: Any] = [
+            "FilesystemName": "ExFAT",
+            "Content": "Windows_NTFS"
+        ]
+        XCTAssertTrue(SystemDiskScanner.isNTFS(diskutilInfo: thlntfsDiskutilMistypedAsExFAT, statfsType: "thlntfs"))
+        XCTAssertFalse(SystemDiskScanner.isNTFS(diskutilInfo: thlntfsDiskutilMistypedAsExFAT, statfsType: "exfat"))
+        XCTAssertFalse(SystemDiskScanner.isNTFS(diskutilInfo: thlntfsDiskutilMistypedAsExFAT, statfsType: nil))
     }
 }

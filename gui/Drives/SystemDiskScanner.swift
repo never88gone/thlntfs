@@ -45,26 +45,171 @@ public final class SystemDiskScanner: ObservableObject {
         }.value
     }
 
-    /// 安全挂载外置磁盘卷
+    /// 安全挂载外置磁盘卷（NTFS 自动优先卸载系统只读挂载并路由到 THLNTFS FSKit 读写挂载）
     public func mount(partition: DiskPartition) async -> Bool {
         guard !partition.isInternal else { return false }
         guard AppConstants.validateDevice(partition.bsdName) else { return false }
 
+        if partition.fileSystem.isNTFS {
+            let outcome = await Self.mountNTFSReadWrite(bsdName: partition.bsdName, preferredLabel: partition.label)
+            lastScanError = outcome.success ? nil : outcome.errorMessage
+            return outcome.success && !outcome.isReadOnly
+        }
+
         return await Task.detached(priority: .userInitiated) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-            p.arguments = ["mount", partition.bsdName]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
-            do {
-                try p.run()
-                p.waitUntilExit()
-                return p.terminationStatus == 0
-            } catch {
+            let res = Self.runCommand("/usr/sbin/diskutil", arguments: ["mount", partition.bsdName])
+            return res.status == 0
+        }.value
+    }
+
+    /// 将 NTFS 分区卸载（如已系统只读挂载）并以 THLNTFS FSKit 读/写模式重新挂载
+    public nonisolated static func mountNTFSReadWrite(
+        bsdName: String,
+        preferredLabel: String
+    ) async -> (success: Bool, mountPoint: String?, isReadOnly: Bool, errorMessage: String?) {
+        guard AppConstants.validateDevice(bsdName) else {
+            return (false, nil, true, "无效的磁盘设备标识: \(bsdName)")
+        }
+        return await Task.detached(priority: .userInitiated) {
+            // 1. 如当前已挂载（例如被系统自带 ntfs.fs 占为只读），先安全卸载
+            if let existing = currentMountInfo(forBSDName: bsdName) {
+                if !existing.isReadOnly && existing.fstype != "ntfs" {
+                    return (true, existing.mountPoint, false, nil)
+                }
+                let umountRes = runCommand("/usr/sbin/diskutil", arguments: ["unmount", bsdName])
+                if umountRes.status != 0 {
+                    let msg = umountRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return (false, existing.mountPoint, true, msg.isEmpty ? "无法卸载原只读卷 \(bsdName)" : msg)
+                }
+            }
+
+            // 2. 先尝试 diskutil mount（当 FSProbeOrder 生效且系统已启用 THLNTFSFileSystem 时直接走原生挂载）
+            let diskutilMount = runCommand("/usr/sbin/diskutil", arguments: ["mount", bsdName])
+            if diskutilMount.status == 0, let mounted = currentMountInfo(forBSDName: bsdName) {
+                if !mounted.isReadOnly {
+                    return (true, mounted.mountPoint, false, nil)
+                }
+                // 苹果系统 ntfs.fs 抢占了自动挂载 -> 立即卸载并改走显式 mount -F -t thlntfs
+                _ = runCommand("/usr/sbin/diskutil", arguments: ["unmount", bsdName])
+            }
+
+            // 3. 显式调用 FSKit (-F -t thlntfs) 强制使用 THLNTFSFileSystem 读写挂载
+            let safeName = sanitizedMountFolderName(preferredLabel.isEmpty ? bsdName : preferredLabel)
+            let candidates = candidateMountDirectories(folderName: safeName)
+            var lastMountError = diskutilMount.output.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            for dirURL in candidates {
+                do {
+                    try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                } catch {
+                    lastMountError = error.localizedDescription
+                    continue
+                }
+                let fskitMount = runCommand(
+                    "/sbin/mount",
+                    arguments: ["-F", "-t", "thlntfs", "/dev/\(bsdName)", dirURL.path]
+                )
+                if fskitMount.status == 0 {
+                    let probed = probeStatFS(atPath: dirURL.path)
+                    let ro = probed?.isReadOnly ?? false
+                    return (true, dirURL.path, ro, ro ? "卷当前处于只读保护状态（可能存在脏日志或物理只读）" : nil)
+                }
+                let errOut = fskitMount.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !errOut.isEmpty {
+                    lastMountError = errOut
+                }
+            }
+
+            let hint: String
+            if lastMountError.localizedCaseInsensitiveContains("disabled") {
+                hint = "请前往「系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展」启用 THLNTFSFileSystem。"
+            } else {
+                hint = "可在终端执行：diskutil unmount /dev/\(bsdName) && mkdir -p ~/Volumes/\(safeName) && mount -F -t thlntfs /dev/\(bsdName) ~/Volumes/\(safeName)"
+            }
+            let detail = lastMountError.isEmpty ? "mount -F -t thlntfs 执行失败" : lastMountError
+            return (false, nil, true, "\(detail)\n\(hint)")
+        }.value
+    }
+
+    /// 统一判定分区是否为 NTFS（优先依据内核 statfs 挂载类型，防止 MBR 0x07 与 ExFAT 互相混淆）
+    public nonisolated static func isNTFS(diskutilInfo info: [String: Any], statfsType: String?) -> Bool {
+        if let fstype = statfsType?.lowercased(), !fstype.isEmpty {
+            if fstype.contains("thlntfs") || fstype == "ntfs" {
+                return true
+            }
+            if fstype == "exfat" || fstype == "msdos" || fstype == "apfs" || fstype == "hfs" {
                 return false
             }
-        }.value
+        }
+        let fsName = (info["FilesystemName"] as? String ?? (info["FilesystemType"] as? String ?? "")).lowercased()
+        let contentHint = (info["Content"] as? String ?? "").lowercased()
+        if fsName.contains("exfat") || fsName.contains("fat32") || fsName.contains("msdos") {
+            return false
+        }
+        return fsName.contains("ntfs") || fsName.contains("thlntfs") || contentHint.contains("ntfs")
+    }
+
+    public nonisolated static func probeStatFS(atPath path: String) -> (fstype: String, isReadOnly: Bool, bsdName: String?)? {
+        var st = statfs()
+        guard path.withCString({ statfs($0, &st) }) == 0 else { return nil }
+        let fstype = withUnsafeBytes(of: st.f_fstypename) { raw -> String in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return "" }
+            return String(cString: ptr)
+        }
+        let fromName = withUnsafeBytes(of: st.f_mntfromname) { raw -> String in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return "" }
+            return String(cString: ptr)
+        }
+        let bsd = fromName.hasPrefix("/dev/") ? String(fromName.dropFirst(5)) : nil
+        let isRO = (UInt32(st.f_flags) & UInt32(MNT_RDONLY)) != 0
+        return (fstype.lowercased(), isRO, bsd)
+    }
+
+    private nonisolated static func currentMountInfo(forBSDName bsdName: String) -> (mountPoint: String, fstype: String, isReadOnly: Bool)? {
+        let res = runCommand("/usr/sbin/diskutil", arguments: ["info", "-plist", bsdName])
+        guard res.status == 0,
+              let data = res.output.data(using: .utf8),
+              let info = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let mp = info["MountPoint"] as? String,
+              !mp.isEmpty else {
+            return nil
+        }
+        let fs = probeStatFS(atPath: mp)
+        let ro = fs?.isReadOnly ?? (info["Writable"] as? Bool == false)
+        return (mp, fs?.fstype ?? "ntfs", ro)
+    }
+
+    private nonisolated static func sanitizedMountFolderName(_ raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "THLNTFS_Drive" : cleaned
+    }
+
+    private nonisolated static func candidateMountDirectories(folderName: String) -> [URL] {
+        var dirs: [URL] = [URL(fileURLWithPath: "/Volumes/\(folderName)")]
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            dirs.append(appSupport.appendingPathComponent("THLNTFS/Mounts/\(folderName)"))
+        }
+        return dirs
+    }
+
+    nonisolated static func runCommand(_ executable: String, arguments: [String]) -> (status: Int32, output: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        do {
+            try p.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+        } catch {
+            return (-1, error.localizedDescription)
+        }
     }
 
     // MARK: - 私有底层扫描实现
@@ -88,7 +233,7 @@ public final class SystemDiskScanner: ObservableObject {
         return result
     }
 
-    /// 获取所有真实的物理外置分区标识符 (排除 Disk Image 等虚拟设备)
+    /// 获取所有外置分区标识符 (支持外置 NTFS 物理盘与 NTFS 测试磁盘镜像，过滤系统模拟器/软件 DMG)
     private nonisolated static func fetchExternalPhysicalIdentifiers() -> [String] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
@@ -110,7 +255,6 @@ public final class SystemDiskScanner: ObservableObject {
 
         var identifiers: [String] = []
         for disk in allDisks {
-            // 排除系统内部介质
             if let isOSInternal = disk["OSInternal"] as? Bool, isOSInternal {
                 continue
             }
@@ -118,6 +262,8 @@ public final class SystemDiskScanner: ObservableObject {
             let partitions = disk["Partitions"] as? [[String: Any]] ?? []
             for part in partitions {
                 guard let ident = part["DeviceIdentifier"] as? String else { continue }
+                let mp = part["MountPoint"] as? String ?? ""
+                if mp.contains("CoreSimulator") || mp.contains("cryptex") { continue }
                 if AppConstants.validateDevice(ident) {
                     identifiers.append(ident)
                 }
@@ -158,25 +304,28 @@ public final class SystemDiskScanner: ObservableObject {
         }
 
         let busProtocolStr = info["BusProtocol"] as? String ?? "USB"
-        // 彻底过滤虚拟磁盘镜像
-        if busProtocolStr.localizedCaseInsensitiveContains("Disk Image") ||
-           busProtocolStr.localizedCaseInsensitiveContains("Virtual") {
-            return nil
-        }
-
         let rawLabel = info["VolumeName"] as? String ?? ""
         let label = rawLabel.isEmpty ? identifier : rawLabel
         let fsName = info["FilesystemName"] as? String ?? (info["FilesystemType"] as? String ?? "")
         let mountPoint = info["MountPoint"] as? String
         let isMounted = (mountPoint != nil && !mountPoint!.isEmpty)
+        let statfsInfo = isMounted ? mountPoint.flatMap { probeStatFS(atPath: $0) } : nil
+        let isNTFS = Self.isNTFS(diskutilInfo: info, statfsType: statfsInfo?.fstype)
+
+        // 非 NTFS 的虚拟镜像（如软件安装包 DMG、Xcode 模拟器镜像）依然过滤，仅放行真实外置盘及 NTFS 镜像
+        if !isNTFS && (busProtocolStr.localizedCaseInsensitiveContains("Disk Image") ||
+                       busProtocolStr.localizedCaseInsensitiveContains("Virtual")) {
+            return nil
+        }
+
         let total = info["TotalSize"] as? Int64 ?? (info["Size"] as? Int64 ?? 0)
         let free = info["FreeSpace"] as? Int64 ?? 0
         let uuid = info["VolumeUUID"] as? String ?? UUID().uuidString
-        let isReadOnly = info["Writable"] as? Bool == false
+        let isReadOnly = statfsInfo?.isReadOnly ?? (info["Writable"] as? Bool == false)
 
         let fileSystem: DiskPartition.FileSystemType
         let lowerFs = fsName.lowercased()
-        if lowerFs.contains("ntfs") {
+        if isNTFS {
             fileSystem = .ntfs
         } else if lowerFs.contains("fat32") || lowerFs.contains("msdos") || lowerFs.contains("fat") {
             fileSystem = .fat32
@@ -202,6 +351,8 @@ public final class SystemDiskScanner: ObservableObject {
             busProtocol = .pcie
         } else if lowerBus.contains("nvme") {
             busProtocol = .nvme
+        } else if lowerBus.contains("disk image") || lowerBus.contains("virtual") {
+            busProtocol = .virtual
         } else {
             busProtocol = .usb
         }
@@ -216,7 +367,7 @@ public final class SystemDiskScanner: ObservableObject {
             mountPoint: isMounted ? mountPoint : nil,
             isMounted: isMounted,
             isReadOnly: isReadOnly,
-            isDirty: false,
+            isDirty: isNTFS && isReadOnly && statfsInfo?.fstype != "ntfs",
             busProtocol: busProtocol,
             uuid: uuid,
             isInternal: isInternal

@@ -70,7 +70,15 @@ enum RustNTFSBridge {
         if shouldSet(.linkCount) { target.linkCount = UInt32(raw.link_count) }
         if shouldSet(.uid) { target.uid = 99 } // _unknown / ignore ownership
         if shouldSet(.gid) { target.gid = 99 }
-        if shouldSet(.flags) { target.flags = raw.file_attributes }
+        if shouldSet(.flags) {
+            // 仅将 Windows HIDDEN (0x02) 映射为 macOS UF_HIDDEN (0x8000)；
+            // 严禁把 FILE_ATTRIBUTE_HIDDEN/SYSTEM (0x02/0x04) 直接传入 BSD st_flags，否则会变成 UF_IMMUTABLE/UF_APPEND 锁死写入。
+            var bsdFlags: UInt32 = 0
+            if (raw.file_attributes & 0x0002) != 0 {
+                bsdFlags |= UInt32(UF_HIDDEN)
+            }
+            target.flags = bsdFlags
+        }
         if shouldSet(.size) { target.size = raw.size }
         if shouldSet(.allocSize) { target.allocSize = raw.alloc_size }
         if shouldSet(.fileID) {
@@ -90,6 +98,56 @@ enum RustNTFSBridge {
         }
         if shouldSet(.birthTime) {
             target.birthTime = timespec(tv_sec: Int(raw.crtime_sec), tv_nsec: Int(raw.crtime_nsec))
+        }
+    }
+
+    /// 统一处理创建与修改属性时的 `SetAttributesRequest`（含大小截断、时间戳与已消费属性标记）
+    static func applyAttributes(_ request: FSItem.SetAttributesRequest, toPath path: String, onVolume vol: OpaquePointer) throws {
+        if request.isValid(.size) {
+            let rc = path.withCString { cPath in
+                thlntfs_truncate_path(vol, cPath, request.size)
+            }
+            guard rc >= 0 else { throw lastPOSIXError() }
+            request.consumedAttributes.insert(.size)
+        }
+
+        let hasAccess = request.isValid(.accessTime)
+        let hasModify = request.isValid(.modifyTime)
+        let hasChange = request.isValid(.changeTime)
+        let hasBirth = request.isValid(.birthTime)
+        if hasAccess || hasModify || hasChange || hasBirth {
+            var aSec = hasAccess ? Int64(request.accessTime.tv_sec) : 0
+            var mSec = hasModify ? Int64(request.modifyTime.tv_sec) : 0
+            var cSec = hasChange ? Int64(request.changeTime.tv_sec) : 0
+            var crSec = hasBirth ? Int64(request.birthTime.tv_sec) : 0
+            let rc = path.withCString { cPath in
+                withUnsafePointer(to: &aSec) { ap in
+                    withUnsafePointer(to: &mSec) { mp in
+                        withUnsafePointer(to: &cSec) { cp in
+                            withUnsafePointer(to: &crSec) { crp in
+                                thlntfs_set_times_path(
+                                    vol,
+                                    cPath,
+                                    hasAccess ? ap : nil,
+                                    hasModify ? mp : nil,
+                                    hasChange ? cp : nil,
+                                    hasBirth ? crp : nil
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            guard rc == 0 else { throw lastPOSIXError() }
+            if hasAccess { request.consumedAttributes.insert(.accessTime) }
+            if hasModify { request.consumedAttributes.insert(.modifyTime) }
+            if hasChange { request.consumedAttributes.insert(.changeTime) }
+            if hasBirth { request.consumedAttributes.insert(.birthTime) }
+        }
+
+        // NTFS 忽略 POSIX 所有权与权限位；安全消费这些字段防止 Finder/VFS 拷贝报 EPERM/EINVAL
+        for ignorable in [FSItem.Attribute.uid, .gid, .mode, .flags, .allocSize] where request.isValid(ignorable) {
+            request.consumedAttributes.insert(ignorable)
         }
     }
 }

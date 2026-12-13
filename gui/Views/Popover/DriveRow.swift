@@ -75,28 +75,42 @@ public struct DriveRow: View {
             }
 
             if isMounted {
-                HStack(spacing: 6) {
-                    if let onOpenFinder {
-                        Button(action: onOpenFinder) {
+                VStack(spacing: 6) {
+                    if drive.isReadOnly {
+                        Button(action: onMount) {
                             HStack(spacing: 5) {
-                                Image(systemName: "folder")
+                                Image(systemName: "pencil.and.outline")
                                     .font(.system(size: 11, weight: .medium))
-                                Text(L10n.tr("open_in_finder", isChinese: isChinese))
+                                Text(isChinese ? "切换为读/写挂载" : "Remount Read/Write")
                             }
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassNeutral(colorScheme: colorScheme))
                     }
 
-                    Button(action: onUnmount) {
-                        HStack(spacing: 5) {
-                            EjectGlyph()
-                            Text(L10n.unmount(isChinese: isChinese))
+                    HStack(spacing: 6) {
+                        if let onOpenFinder {
+                            Button(action: onOpenFinder) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 11, weight: .medium))
+                                    Text(L10n.tr("open_in_finder", isChinese: isChinese))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.glassNeutral(colorScheme: colorScheme))
                         }
-                        .frame(maxWidth: .infinity)
+
+                        Button(action: onUnmount) {
+                            HStack(spacing: 5) {
+                                EjectGlyph()
+                                Text(L10n.unmount(isChinese: isChinese))
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassDestructive(colorScheme: colorScheme))
+                        .help(TooltipCopy.text(for: .unmount))
                     }
-                    .buttonStyle(.glassDestructive(colorScheme: colorScheme))
-                    .help(TooltipCopy.text(for: .unmount))
                 }
             } else {
                 Button(action: onMount) {

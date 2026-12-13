@@ -367,3 +367,38 @@ pub extern "C" fn thlntfs_mkfs(
         }
     })
 }
+
+#[no_mangle]
+pub extern "C" fn thlntfs_set_volume_label(
+    vol: *mut ThlntfsVolume,
+    new_label: *const c_char,
+) -> c_int {
+    ffi_guard(-1, || {
+        if vol.is_null() {
+            set_error(libc::EINVAL, "null volume handle");
+            return -1;
+        }
+        let Ok(label_str) = (unsafe { cstr_to_str(new_label, "new_label") }) else {
+            return -1;
+        };
+        let vol_ref = unsafe { &*vol };
+        if vol_ref.readonly {
+            set_error(libc::EROFS, "volume mounted read-only");
+            return -1;
+        }
+        let Ok(mut io) = vol_ref.io.lock() else {
+            set_error(libc::EIO, "volume mutex poisoned");
+            return -1;
+        };
+        match write::set_volume_label_io(&mut *io, label_str) {
+            Ok(()) => {
+                let _ = io.sync();
+                0
+            }
+            Err(e) => {
+                set_ntfs_error(&e);
+                -1
+            }
+        }
+    })
+}

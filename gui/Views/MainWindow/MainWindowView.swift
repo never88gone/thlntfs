@@ -59,6 +59,14 @@ public struct MainWindowView: View {
                         .background(Color.ntfsMainBackground)
                 }
 
+                if let mountError = systemScanner.lastScanError ?? driveScanner.lastError {
+                    mountErrorBanner(mountError)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4)
+                        .background(Color.ntfsMainBackground)
+                }
+
                 if let selectedIndex = partitions.firstIndex(where: { $0.id == selectedPartitionId }) {
                     VolumeDetailView(
                         partition: $partitions[selectedIndex],
@@ -120,6 +128,26 @@ public struct MainWindowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
+    private func mountErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.octagon.fill")
+                .foregroundColor(Color.ntfsRed)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundColor(.primary)
+                .textSelection(.enabled)
+            Spacer()
+            Button(settings.isChinese ? "清除" : "Dismiss") {
+                driveScanner.clearError()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(Color.ntfsRed.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
     private var emptySelectionView: some View {
         VStack(spacing: 20) {
             ZStack {
@@ -166,26 +194,29 @@ public struct MainWindowView: View {
 
     private func handleMount(partition: DiskPartition) {
         guard !partition.isInternal else { return }
-        if partition.fileSystem.isNTFS {
-            extensionManager.openSystemExtensionSettings()
-        } else {
-            Task {
-                let success = await systemScanner.mount(partition: partition)
-                if success {
-                    _ = await systemScanner.scan()
-                    syncPartitions()
+        Task {
+            if partition.fileSystem.isNTFS {
+                await extensionManager.refreshStatus()
+                if !extensionManager.isReady {
+                    extensionManager.openSystemExtensionSettings()
+                    return
                 }
             }
+            _ = await systemScanner.mount(partition: partition)
+            _ = await systemScanner.scan()
+            await driveScanner.refresh()
+            syncPartitions()
         }
     }
 
     private func handleUnmount(partition: DiskPartition) {
         guard !partition.isInternal else { return }
         if let matchedDrive = driveScanner.drives.first(where: {
-            $0.identifier == partition.bsdName || $0.mountPoint == partition.mountPoint
+            $0.bsdName == partition.bsdName || $0.identifier == partition.bsdName || $0.mountPoint == partition.mountPoint
         }) {
             Task {
                 _ = await driveScanner.unmount(drive: matchedDrive)
+                _ = await systemScanner.scan()
                 syncPartitions()
             }
         } else {
@@ -201,9 +232,10 @@ public struct MainWindowView: View {
 
     private func handleOpenFinder(partition: DiskPartition) {
         let state: MountState = partition.isReadOnly ? .mountedReadOnly : .mountedReadWrite
-        let drive = driveScanner.drives.first(where: { $0.identifier == partition.bsdName })
+        let drive = driveScanner.drives.first(where: { $0.bsdName == partition.bsdName || $0.identifier == partition.bsdName })
             ?? Drive(
                 identifier: partition.bsdName,
+                bsdName: partition.bsdName,
                 fsType: partition.fileSystem == .ntfs ? "ntfs" : "exfat",
                 label: partition.label,
                 size: partition.formattedTotal,
@@ -218,20 +250,21 @@ public struct MainWindowView: View {
         var seenIds = Set<String>()
 
         for drive in driveScanner.drives {
-            guard !seenIds.contains(drive.identifier) else { continue }
-            seenIds.insert(drive.identifier)
+            let partKey = drive.bsdName
+            guard !seenIds.contains(partKey) else { continue }
+            seenIds.insert(partKey)
 
             let part = DiskPartition(
-                id: drive.identifier,
-                bsdName: drive.identifier,
-                label: drive.label.isEmpty ? drive.identifier : drive.label,
+                id: partKey,
+                bsdName: drive.bsdName,
+                label: drive.label.isEmpty ? drive.bsdName : drive.label,
                 fileSystem: .ntfs,
                 totalBytes: drive.totalBytes > 0 ? drive.totalBytes : 1_000_000_000,
                 freeBytes: drive.freeBytes,
                 mountPoint: drive.mountPoint,
                 isMounted: drive.isMounted,
                 isReadOnly: drive.isReadOnly,
-                isDirty: false,
+                isDirty: drive.isMounted && drive.isReadOnly && !drive.isMountedBySystemReadOnly,
                 busProtocol: .usb,
                 isInternal: false
             )
