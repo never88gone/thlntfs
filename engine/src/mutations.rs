@@ -7,7 +7,7 @@ use fs_ntfs::mkfs;
 use fs_ntfs::read;
 use fs_ntfs::write::{self, FileTimes};
 
-use crate::ops::{stat_to_attr, unix_sec_to_nt};
+use crate::ops::{stat_to_attr, unix_sec_to_nt, with_mapping_capacity_retry};
 use crate::{
     build_cached_device, cstr_to_str, ffi_guard, set_error, set_ntfs_error,
     ThlntfsAttr, ThlntfsBlockdevCfg, ThlntfsVolume,
@@ -202,7 +202,9 @@ pub extern "C" fn thlntfs_truncate_path(
             set_error(libc::EIO, "volume mutex poisoned");
             return -1;
         };
-        match write::truncate_io(&mut *io, path_str, new_size) {
+        match with_mapping_capacity_retry(&mut *io, path_str, |dev| {
+            write::truncate_io(dev, path_str, new_size)
+        }) {
             Ok(n) => n as i64,
             Err(e) => {
                 set_ntfs_error(&e);

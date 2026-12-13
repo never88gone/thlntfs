@@ -113,6 +113,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     var truncatesLongNames: Bool { false }
     var maximumFileSizeInBits: Int { 48 }
 
+    #if compiler(>=6.4)
     @available(macOS 26.4, *)
     var requestedMountOptions: FSVolume.MountOptions {
         stateLock.lock()
@@ -120,6 +121,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         stateLock.unlock()
         return ro ? .readOnly : []
     }
+    #endif
 
     func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
         replyHandler(nil)
@@ -149,17 +151,22 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
         if let ntfsItem = item as? NTFSItem {
             stateLock.lock()
-            if #available(macOS 27.0, *) {
-                _ = ntfsItem.tryReclaim {
-                    if self.itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
-                        self.itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
-                    }
-                }
-            } else {
-                if itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
-                    itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
+            let removeCached = {
+                if self.itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
+                    self.itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
                 }
             }
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) {
+                _ = ntfsItem.tryReclaim {
+                    removeCached()
+                }
+            } else {
+                removeCached()
+            }
+            #else
+            removeCached()
+            #endif
             stateLock.unlock()
         }
         replyHandler(nil)
@@ -339,6 +346,11 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                 replyHandler(err)
                 return
             }
+            stateLock.lock()
+            if itemsByRecord[ntfsItem.recordNumber] === ntfsItem {
+                itemsByRecord.removeValue(forKey: ntfsItem.recordNumber)
+            }
+            stateLock.unlock()
             _ = thlntfs_volume_sync(vol)
             replyHandler(nil)
         } catch {
@@ -514,7 +526,9 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                 }
             }
             guard written >= 0 else {
-                replyHandler(0, RustNTFSBridge.lastPOSIXError())
+                let err = RustNTFSBridge.lastPOSIXError()
+                fsLog.error("write failed path=\(ntfsItem.virtualPath, privacy: .public) offset=\(offset) len=\(contents.count) code=\(err.code) msg=\(err.localizedDescription, privacy: .public)")
+                replyHandler(0, err)
                 return
             }
             replyHandler(Int(written), nil)

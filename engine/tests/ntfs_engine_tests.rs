@@ -244,3 +244,70 @@ fn full_ntfs_lifecycle_over_callbacks() {
         drop(Box::from_raw(disk_ptr));
     }
 }
+
+#[test]
+fn test_large_write_expands_data_mapping_capacity() {
+    let disk_size = 96 * 1024 * 1024usize;
+    let disk_ptr = Box::into_raw(Box::new(MemDisk::new(disk_size)));
+    let cfg = ThlntfsBlockdevCfg {
+        read: Some(mem_read),
+        write: Some(mem_write),
+        flush: Some(mem_flush),
+        ctx: disk_ptr as *mut c_void,
+        size_bytes: disk_size as u64,
+        block_size: 4096,
+    };
+
+    let label = CString::new("BIGDISK").unwrap();
+    assert_eq!(thlntfs_mkfs(&cfg, 4096, label.as_ptr()), 0);
+    let vol = thlntfs_volume_mount(&cfg, false, false);
+    assert!(!vol.is_null());
+
+    let root = CString::new("/").unwrap();
+    let fname = CString::new("large_72mb.bin").unwrap();
+    let fpath = CString::new("/large_72mb.bin").unwrap();
+    let mut attr = std::mem::MaybeUninit::<ThlntfsAttr>::zeroed();
+    let rec = thlntfs_create_item(vol, root.as_ptr(), fname.as_ptr(), false, attr.as_mut_ptr());
+    assert!(rec > 5);
+
+    // 连续分块写入 72 MB，必经 64 MB 的 mapping_pairs 8 字节默认容量边界
+    let chunk_size = 1024 * 1024usize;
+    let mut buf = vec![0u8; chunk_size];
+    for mb in 0..72u64 {
+        buf[0..8].copy_from_slice(&mb.to_le_bytes());
+        buf[chunk_size - 8..].copy_from_slice(&(mb ^ 0xA5A5_5A5A).to_le_bytes());
+        let rc = thlntfs_pwrite_path(
+            vol,
+            fpath.as_ptr(),
+            mb * chunk_size as u64,
+            buf.as_ptr(),
+            chunk_size as u64,
+        );
+        assert_eq!(
+            rc,
+            chunk_size as i64,
+            "write failed at MB {mb}: {:?}",
+            unsafe { CStr::from_ptr(thlntfs_last_error()) }
+        );
+    }
+    assert_eq!(thlntfs_volume_sync(vol), 0);
+
+    // 抽样校验 0MB / 64MB / 71MB 尾部数据完整性
+    for mb in [0u64, 63, 64, 65, 71] {
+        let mut rbuf = vec![0u8; chunk_size];
+        assert_eq!(
+            thlntfs_read_record(vol, rec as u64, mb * chunk_size as u64, rbuf.as_mut_ptr(), chunk_size as u64),
+            chunk_size as i64
+        );
+        assert_eq!(&rbuf[0..8], &mb.to_le_bytes());
+        assert_eq!(&rbuf[chunk_size - 8..], &(mb ^ 0xA5A5_5A5A).to_le_bytes());
+    }
+
+    thlntfs_volume_unmount(vol);
+    let mut dirty = 0u8;
+    assert_eq!(thlntfs_fsck(&cfg, false, &mut dirty), 0);
+
+    unsafe {
+        drop(Box::from_raw(disk_ptr));
+    }
+}

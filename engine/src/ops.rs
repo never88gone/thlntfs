@@ -1,7 +1,13 @@
 use std::ffi::{c_char, c_int, c_void};
 
 use fs_ntfs::attr_io::AttrType;
+use fs_ntfs::attr_resize;
+use fs_ntfs::block_io::BlockIo;
+use fs_ntfs::data_runs;
+use fs_ntfs::error::Error as NtfsError;
+use fs_ntfs::mft_io;
 use fs_ntfs::read::{self, Stat};
+use fs_ntfs::record_build;
 use fs_ntfs::upcase::UpcaseTable;
 use fs_ntfs::write;
 
@@ -331,12 +337,129 @@ pub extern "C" fn thlntfs_pwrite_path(
             set_error(libc::EIO, "volume mutex poisoned");
             return -1;
         };
-        match write::write_at_io(&mut *io, path_str, offset, data) {
+        match with_mapping_capacity_retry(&mut *io, path_str, |dev| {
+            write::write_at_io(dev, path_str, offset, data)
+        }) {
             Ok(written) => written as i64,
             Err(e) => {
                 set_ntfs_error(&e);
                 -1
             }
         }
+    })
+}
+
+pub(crate) fn with_mapping_capacity_retry<T: BlockIo + ?Sized, R>(
+    io: &mut T,
+    path_str: &str,
+    mut op: impl FnMut(&mut T) -> Result<R, NtfsError>,
+) -> Result<R, NtfsError> {
+    match op(io) {
+        Ok(res) => Ok(res),
+        Err(e) if e.message().contains("exceed attr capacity") => {
+            expand_nonresident_data_mapping_capacity(io, path_str)?;
+            op(io)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn expand_nonresident_data_mapping_capacity<T: BlockIo + ?Sized>(
+    io: &mut T,
+    path_str: &str,
+) -> Result<(), NtfsError> {
+    let rec = write::resolve_path_to_record_number_io(io, path_str)?;
+    mft_io::update_mft_record_io(io, rec, |record| {
+        let loc = fs_ntfs::attr_io::find_attribute(record, AttrType::Data, None)
+            .ok_or_else(|| NtfsError::not_found("unnamed $DATA attribute not found"))?;
+        if loc.is_resident {
+            return Err(NtfsError::io("$DATA is resident"));
+        }
+        let attr_start = loc.attr_offset;
+        let flags = u16::from_le_bytes([record[attr_start + 12], record[attr_start + 13]]);
+        if flags != 0 {
+            return Err(NtfsError::refused("cannot resize transformed $DATA"));
+        }
+        let mapping_off = loc
+            .non_resident_mapping_pairs_offset
+            .ok_or_else(|| NtfsError::io("missing mapping_pairs_offset"))?
+            as usize;
+        let old_mapping_cap = loc.attr_length.saturating_sub(mapping_off);
+        let bytes_used = u32::from_le_bytes([
+            record[0x18],
+            record[0x19],
+            record[0x1A],
+            record[0x1B],
+        ]) as usize;
+        let bytes_allocated = u32::from_le_bytes([
+            record[0x1C],
+            record[0x1D],
+            record[0x1E],
+            record[0x1F],
+        ]) as usize;
+        let avail = bytes_allocated.saturating_sub(bytes_used);
+        let grow_by = ((avail / 8) * 8).min(256);
+        if grow_by < 8 {
+            return Err(NtfsError::no_space(
+                "no space left in MFT record to expand $DATA mapping_pairs",
+            ));
+        }
+
+        let cur_mapping = &record[attr_start + mapping_off..attr_start + loc.attr_length];
+        let runs = data_runs::decode_runs(cur_mapping)?;
+        let mut padded_mapping = data_runs::encode_runs(&runs)?;
+        let target_mapping_len = (old_mapping_cap + grow_by).max((padded_mapping.len() + 7) & !7);
+        padded_mapping.resize(target_mapping_len, 0);
+
+        let last_vcn = i64::from_le_bytes([
+            record[attr_start + 24],
+            record[attr_start + 25],
+            record[attr_start + 26],
+            record[attr_start + 27],
+            record[attr_start + 28],
+            record[attr_start + 29],
+            record[attr_start + 30],
+            record[attr_start + 31],
+        ]);
+        let allocated_len = u64::from_le_bytes([
+            record[attr_start + 40],
+            record[attr_start + 41],
+            record[attr_start + 42],
+            record[attr_start + 43],
+            record[attr_start + 44],
+            record[attr_start + 45],
+            record[attr_start + 46],
+            record[attr_start + 47],
+        ]);
+        let data_len = u64::from_le_bytes([
+            record[attr_start + 48],
+            record[attr_start + 49],
+            record[attr_start + 50],
+            record[attr_start + 51],
+            record[attr_start + 52],
+            record[attr_start + 53],
+            record[attr_start + 54],
+            record[attr_start + 55],
+        ]);
+        let init_len = u64::from_le_bytes([
+            record[attr_start + 56],
+            record[attr_start + 57],
+            record[attr_start + 58],
+            record[attr_start + 59],
+            record[attr_start + 60],
+            record[attr_start + 61],
+            record[attr_start + 62],
+            record[attr_start + 63],
+        ]);
+
+        let replacement = record_build::build_nonresident_data_attribute(
+            loc.attribute_id,
+            data_len,
+            allocated_len,
+            init_len,
+            last_vcn,
+            &padded_mapping,
+        )?;
+        attr_resize::replace_attribute(record, attr_start, &replacement)
     })
 }
