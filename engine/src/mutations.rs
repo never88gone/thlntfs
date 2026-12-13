@@ -130,6 +130,47 @@ pub extern "C" fn thlntfs_rename_item(
         };
         match write::rename_replace_io(&mut *io, old_str, new_str, replace_existing) {
             Ok(()) => 0,
+            Err(e) if replace_existing && e.message().contains("$INDEX_ALLOCATION") => {
+                // rust-fs-ntfs 在已分配 $INDEX_ALLOCATION 的目录中已支持变长 rename_io，
+                // 但 replace_existing_dest_io 仍保留过时的前置拒绝检查；这里在严格校验类型匹配后先移除旧目标再重命名。
+                let parent = match old_str.rfind('/') {
+                    Some(0) | None => "/",
+                    Some(pos) => &old_str[..pos],
+                };
+                let dest_path = if parent == "/" {
+                    format!("/{new_str}")
+                } else {
+                    format!("{parent}/{new_str}")
+                };
+                let fallback_res: Result<(), fs_ntfs::error::Error> = (|| {
+                    let src_rec = write::resolve_path_to_record_number_io(&mut *io, old_str)?;
+                    let dst_rec = write::resolve_path_to_record_number_io(&mut *io, &dest_path)?;
+                    if src_rec == dst_rec {
+                        return Ok(());
+                    }
+                    let src_stat = read::read_stat(&mut *io, src_rec)?;
+                    let dst_stat = read::read_stat(&mut *io, dst_rec)?;
+                    if !src_stat.is_dir && dst_stat.is_dir {
+                        return Err(fs_ntfs::error::Error::is_directory("destination is a directory"));
+                    }
+                    if src_stat.is_dir && !dst_stat.is_dir {
+                        return Err(fs_ntfs::error::Error::not_directory("destination is not a directory"));
+                    }
+                    if dst_stat.is_dir {
+                        write::rmdir_io(&mut *io, &dest_path)?;
+                    } else {
+                        write::unlink_io(&mut *io, &dest_path)?;
+                    }
+                    write::rename_io(&mut *io, old_str, new_str)
+                })();
+                match fallback_res {
+                    Ok(()) => 0,
+                    Err(fb_err) => {
+                        set_ntfs_error(&fb_err);
+                        -1
+                    }
+                }
+            }
             Err(e) => {
                 set_ntfs_error(&e);
                 -1

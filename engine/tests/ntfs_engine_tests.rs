@@ -191,6 +191,31 @@ fn full_ntfs_lifecycle_over_callbacks() {
         "dir must disappear after rmdir"
     );
 
+    // 7c. 测试溢出至 $INDEX_ALLOCATION 的目录内变长原子覆盖替换
+    let btree_dir_name = CString::new("BigBTreeDir").unwrap();
+    assert!(thlntfs_create_item(vol, root.as_ptr(), btree_dir_name.as_ptr(), true, chk_attr.as_mut_ptr()) > 5);
+    let btree_parent = CString::new("/BigBTreeDir").unwrap();
+    for i in 0..24 {
+        let fn_c = CString::new(format!("filler_entry_{i:02}.txt")).unwrap();
+        assert!(thlntfs_create_item(vol, btree_parent.as_ptr(), fn_c.as_ptr(), false, chk_attr.as_mut_ptr()) > 5);
+    }
+    let src_atomic = CString::new("atomic_tmp.txt").unwrap();
+    let dst_atomic = CString::new("atomic_target_long.txt").unwrap();
+    assert!(thlntfs_create_item(vol, btree_parent.as_ptr(), src_atomic.as_ptr(), false, chk_attr.as_mut_ptr()) > 5);
+    assert!(thlntfs_create_item(vol, btree_parent.as_ptr(), dst_atomic.as_ptr(), false, chk_attr.as_mut_ptr()) > 5);
+    let src_atomic_full = CString::new("/BigBTreeDir/atomic_tmp.txt").unwrap();
+    let new_data = b"ATOMIC_OVERWRITE_OK";
+    assert_eq!(
+        thlntfs_pwrite_path(vol, src_atomic_full.as_ptr(), 0, new_data.as_ptr(), new_data.len() as u64),
+        new_data.len() as i64
+    );
+    assert_eq!(
+        thlntfs_rename_item(vol, src_atomic_full.as_ptr(), dst_atomic.as_ptr(), true),
+        0,
+        "atomic replace in $INDEX_ALLOCATION dir failed: {:?}",
+        unsafe { CStr::from_ptr(thlntfs_last_error()) }
+    );
+
     // 8. 统计卷空间
     let mut stats = std::mem::MaybeUninit::<ThlntfsVolumeStats>::zeroed();
     assert_eq!(thlntfs_volume_stats(vol, stats.as_mut_ptr()), 0);
