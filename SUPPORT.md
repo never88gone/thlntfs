@@ -1,5 +1,6 @@
 # THLNTFS 技术支持与使用说明 / Support & User Guide
 
+- **TestFlight 公测下载 / TestFlight Beta:** <https://testflight.apple.com/join/M4m7u1uJ>
 - **官方支持邮箱 / Support Email:** [support@thltv.com](mailto:support@thltv.com)
 - **问题反馈 / Issue Tracker:** [github.com/never88gone/thlntfs/issues](https://github.com/never88gone/thlntfs/issues)
 - **官网介绍 / Product Page:** [https://www.thltv.com/app/thl-ntfs](https://www.thltv.com/app/thl-ntfs)
@@ -10,7 +11,7 @@
 ## 简体中文使用指南与常见问题
 
 ### 1. 首次使用如何启用 FSKit 文件系统扩展？
-1. 从 Mac App Store 或官方安装包安装并打开 **THLNTFS**（需要位于 `/Applications` 目录下以供系统发现扩展）。
+1. 从 Mac App Store 或 [TestFlight 公测链接](https://testflight.apple.com/join/M4m7u1uJ) 安装并打开 **THLNTFS**（需要位于 `/Applications` 目录下以供系统发现扩展）。
 2. 前往 macOS **系统设置 -> 通用 -> 登录项与扩展**，在底部的 **文件系统扩展（File System Extensions）** 分类中开启 **THLNTFS**。
 3. 接入您的 Windows NTFS 外置硬盘或 U 盘（若此前已在只读模式下挂载，请先推出并重新插拔一次），系统将自动通过 FSKit 驱动为原生 **可读写** 状态。
 

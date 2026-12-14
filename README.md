@@ -9,10 +9,24 @@
 </p>
 
 <p align="center">
+  <a href="https://testflight.apple.com/join/M4m7u1uJ"><strong>🚀 加入 TestFlight 公测 / Join TestFlight Beta</strong></a> ·
   <a href="PRIVACY.md">隐私政策 / Privacy Policy</a> ·
   <a href="SUPPORT.md">技术支持 / Support</a> ·
   <a href="https://www.thltv.com/app/thl-ntfs">产品主页 / Website</a>
 </p>
+
+---
+
+## 🚀 安装与分发 / Installation (TestFlight)
+
+THLNTFS 已停止通过 GitHub Releases 分发 DMG 打包文件，全部版本均通过 Apple **TestFlight**（以及后续 Mac App Store）官方签名分发：
+
+- **TestFlight 公测地址**：<https://testflight.apple.com/join/M4m7u1uJ>
+- **安装步骤**：
+  1. 在 Mac 上点击上方 TestFlight 链接并安装 **THLNTFS**；
+  2. 打开一次 **THLNTFS**（位于 `/Applications` 目录下）；
+  3. 前往 **系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展**，开启 **THLNTFS**；
+  4. 插入 NTFS 移动硬盘或 U 盘，即可原生可读写挂载（若此前以只读挂载，请推出并重插一次）。
 
 ---
 
