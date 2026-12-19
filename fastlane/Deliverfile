@@ -1,5 +1,9 @@
 def load_app_config
-  config_path = File.expand_path("../AppConfig.xcconfig", __dir__)
+  config_path = [
+    File.expand_path("AppConfig.xcconfig", Dir.pwd),
+    File.expand_path("../AppConfig.xcconfig", Dir.pwd)
+  ].find { |p| File.exist?(p) }
+  raise "AppConfig.xcconfig not found from #{Dir.pwd}" unless config_path
   cfg = {}
   File.readlines(config_path, chomp: true).each do |line|
     next if line.strip.empty?
