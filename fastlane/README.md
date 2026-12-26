@@ -39,6 +39,14 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 同步元数据、截图并提交 Mac App Store 审核（绑定 AppConfig.xcconfig 中指定的版本和编译号）
 
+### mac deliver_pkg
+
+```sh
+[bundle exec] fastlane mac deliver_pkg
+```
+
+上传已签名的 MAS PKG 并同步元数据、截图并提交 Mac App Store 审核
+
 ### mac release
 
 ```sh

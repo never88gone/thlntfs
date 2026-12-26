@@ -47,7 +47,7 @@ platform :mac do
       app_version: cfg.fetch("APP_VERSION"),
       skip_binary_upload: true,
       skip_metadata: false,
-      skip_screenshots: false,
+      skip_screenshots: ENV["SKIP_SCREENSHOTS"] == "1",
       overwrite_screenshots: true,
       submit_for_review: false,
       force: true
@@ -66,6 +66,27 @@ platform :mac do
       build_number: cfg.fetch("APP_BUILD_NUMBER"),
       skip_binary_upload: true,
       skip_metadata: false,
+      skip_screenshots: ENV["SKIP_SCREENSHOTS"] == "1",
+      overwrite_screenshots: true,
+      submit_for_review: true,
+      automatic_release: true,
+      force: true
+    )
+  end
+
+  desc "上传已签名的 MAS PKG 并同步元数据、截图并提交 Mac App Store 审核"
+  lane :deliver_pkg do
+    api_key = load_asc_key
+    cfg = read_unified_app_config
+    sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
+    pkg_path = ENV.fetch("MAS_PKG_PATH", "dist/mas/THLNTFS.pkg")
+    deliver(
+      api_key: api_key,
+      platform: "osx",
+      pkg: pkg_path,
+      app_version: cfg.fetch("APP_VERSION"),
+      skip_binary_upload: false,
+      skip_metadata: false,
       skip_screenshots: false,
       overwrite_screenshots: true,
       submit_for_review: true,
@@ -77,14 +98,22 @@ platform :mac do
   desc "按 年+年内第几天+时分 自动刷新编译号、归档构建并上传提交 Mac App Store"
   lane :release do
     api_key = load_asc_key
-    sh("cd .. && ./build/bump-build.sh && xcodegen generate --spec project.yml")
+    sh("cd .. && ./build/bump-build.sh && ./build/build-rust.sh && xcodegen generate --spec project.yml")
     cfg = read_unified_app_config
     sync_metadata_app_name(cfg.fetch("APP_DISPLAY_NAME"))
+    team_id = ENV.fetch("APPLE_TEAM_ID", "876385K952")
     build_mac_app(
       project: "THLNTFS.xcodeproj",
       scheme: "THLNTFS",
       configuration: "Release",
       export_method: "app-store",
+      xcargs: "DEVELOPMENT_TEAM=#{team_id} CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates",
+      export_xcargs: "-allowProvisioningUpdates",
+      export_options: {
+        method: "app-store",
+        signingStyle: "automatic",
+        teamID: team_id
+      },
       output_directory: "dist/mas",
       output_name: "THLNTFS"
     )
