@@ -143,11 +143,31 @@ int64_t thlntfs_pwrite_path(thlntfs_volume_t *vol,
                             const uint8_t *buf,
                             uint64_t len);
 
+int64_t thlntfs_pwrite_record(thlntfs_volume_t *vol,
+                              uint64_t record_number,
+                              const char *fallback_path,
+                              uint64_t offset,
+                              const uint8_t *buf,
+                              uint64_t len);
+
 /* Metadata mutations */
 int64_t thlntfs_create_item(thlntfs_volume_t *vol,
                             const char *parent_path,
                             const char *name,
                             bool is_dir,
+                            thlntfs_attr_t *out_attr);
+
+int64_t thlntfs_create_symlink(thlntfs_volume_t *vol,
+                               const char *parent_path,
+                               const char *name,
+                               const char *target,
+                               thlntfs_attr_t *out_attr);
+
+int64_t thlntfs_create_link(thlntfs_volume_t *vol,
+                            uint64_t target_record,
+                            const char *existing_path,
+                            const char *new_parent_path,
+                            const char *new_name,
                             thlntfs_attr_t *out_attr);
 
 int thlntfs_remove_item(thlntfs_volume_t *vol, const char *path, bool is_dir);
@@ -157,7 +177,18 @@ int thlntfs_rename_item(thlntfs_volume_t *vol,
                         const char *new_basename,
                         bool replace_existing);
 
+int thlntfs_move_item(thlntfs_volume_t *vol,
+                      const char *old_path,
+                      const char *new_parent_path,
+                      const char *new_basename,
+                      bool replace_existing);
+
 int64_t thlntfs_truncate_path(thlntfs_volume_t *vol, const char *path, uint64_t new_size);
+
+int64_t thlntfs_truncate_record(thlntfs_volume_t *vol,
+                                uint64_t record_number,
+                                const char *fallback_path,
+                                uint64_t new_size);
 
 int thlntfs_set_times_path(thlntfs_volume_t *vol,
                            const char *path,
@@ -166,10 +197,24 @@ int thlntfs_set_times_path(thlntfs_volume_t *vol,
                            const int64_t *ctime_sec,
                            const int64_t *crtime_sec);
 
+int thlntfs_set_times_record(thlntfs_volume_t *vol,
+                             uint64_t record_number,
+                             const char *fallback_path,
+                             const int64_t *atime_sec,
+                             const int64_t *mtime_sec,
+                             const int64_t *ctime_sec,
+                             const int64_t *crtime_sec);
+
 int thlntfs_readlink_path(thlntfs_volume_t *vol,
                           const char *path,
                           char *out_buf,
                           size_t out_buf_len);
+
+int thlntfs_readlink_record(thlntfs_volume_t *vol,
+                            uint64_t record_number,
+                            const char *fallback_path,
+                            char *out_buf,
+                            size_t out_buf_len);
 
 /* Maintenance: check/repair & format */
 int thlntfs_fsck(const thlntfs_blockdev_cfg_t *cfg,

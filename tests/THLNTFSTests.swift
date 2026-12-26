@@ -188,6 +188,96 @@ final class RustEngineABITests: XCTestCase {
         var dirtyCleared: UInt8 = 0
         XCTAssertEqual(thlntfs_fsck(&cfg, true, &dirtyCleared), 0)
     }
+
+    func testSymlinkHardlinkAndCrossDirMoveViaCABI() throws {
+        let size = 16 * 1024 * 1024
+        let memDev = MemoryBlockDevice(sizeBytes: size)
+        let unmanaged = Unmanaged.passUnretained(memDev)
+
+        var cfg = thlntfs_blockdev_cfg_t(
+            read: memRead,
+            write: memWrite,
+            flush: memFlush,
+            ctx: unmanaged.toOpaque(),
+            size_bytes: UInt64(size),
+            block_size: 4096
+        )
+
+        XCTAssertEqual("CABINEW".withCString { thlntfs_mkfs(&cfg, 4096, $0) }, 0)
+        guard let vol = thlntfs_volume_mount(&cfg, false, true) else {
+            XCTFail("mount failed: \(String(cString: thlntfs_last_error()))")
+            return
+        }
+        defer { thlntfs_volume_unmount(vol) }
+
+        // 创建 /dirA 与 /dirB
+        var dirAttr = thlntfs_attr_t()
+        XCTAssertGreaterThan(
+            "/".withCString { p in "dirA".withCString { n in thlntfs_create_item(vol, p, n, true, &dirAttr) } },
+            5
+        )
+        XCTAssertGreaterThan(
+            "/".withCString { p in "dirB".withCString { n in thlntfs_create_item(vol, p, n, true, &dirAttr) } },
+            5
+        )
+
+        // 创建符号链接 /sym -> dirA/origin.txt 并验证按 record 读取及斜杠规范化
+        var symAttr = thlntfs_attr_t()
+        let symRec = "/".withCString { p in
+            "sym".withCString { n in
+                "dirA/origin.txt".withCString { t in
+                    thlntfs_create_symlink(vol, p, n, t, &symAttr)
+                }
+            }
+        }
+        XCTAssertGreaterThan(symRec, 5)
+        XCTAssertEqual(symAttr.file_type, UInt8(THLNTFS_FT_SYMLINK.rawValue))
+        XCTAssertEqual(symAttr.size, UInt64("dirA/origin.txt".utf8.count))
+
+        var linkBuf = [CChar](repeating: 0, count: 512)
+        let readlinkLen = thlntfs_readlink_record(vol, UInt64(symRec), nil, &linkBuf, linkBuf.count)
+        XCTAssertGreaterThan(readlinkLen, 0)
+        XCTAssertEqual(String(cString: linkBuf), "dirA/origin.txt")
+
+        // 创建 /dirA/origin.txt 并通过 thlntfs_pwrite_record 写入数据
+        var fileAttr = thlntfs_attr_t()
+        let fileRec = "/dirA".withCString { p in
+            "origin.txt".withCString { n in
+                thlntfs_create_item(vol, p, n, false, &fileAttr)
+            }
+        }
+        XCTAssertGreaterThan(fileRec, 5)
+
+        let bytes = Array("Swift-CABI-Payload".utf8)
+        let wrote = bytes.withUnsafeBytes { raw in
+            "/dirA/origin.txt".withCString { fp in
+                thlntfs_pwrite_record(vol, UInt64(fileRec), fp, 0, raw.bindMemory(to: UInt8.self).baseAddress, UInt64(bytes.count))
+            }
+        }
+        XCTAssertEqual(wrote, Int64(bytes.count))
+
+        // 建立硬链接 /dirB/alias.txt 并校验 link_count == 2
+        var linkAttr = thlntfs_attr_t()
+        let linkRec = "/dirA/origin.txt".withCString { ep in
+            "/dirB".withCString { dp in
+                "alias.txt".withCString { dn in
+                    thlntfs_create_link(vol, UInt64(fileRec), ep, dp, dn, &linkAttr)
+                }
+            }
+        }
+        XCTAssertEqual(linkRec, fileRec)
+        XCTAssertEqual(linkAttr.link_count, 2)
+
+        // 跨目录移动 /dirA/origin.txt -> /dirB/moved.txt
+        let mvRc = "/dirA/origin.txt".withCString { oldP in
+            "/dirB".withCString { dstP in
+                "moved.txt".withCString { newN in
+                    thlntfs_move_item(vol, oldP, dstP, newN, false)
+                }
+            }
+        }
+        XCTAssertEqual(mvRc, 0)
+    }
 }
 
 final class UnifiedConfigAndVersionTests: XCTestCase {

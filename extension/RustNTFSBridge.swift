@@ -101,7 +101,57 @@ enum RustNTFSBridge {
         }
     }
 
-    /// 统一处理创建与修改属性时的 `SetAttributesRequest`（含大小截断、时间戳与已消费属性标记）
+    /// 统一处理创建与修改属性时的 `SetAttributesRequest`（含按 MFT 记录号执行大小截断、时间戳与已消费属性标记）
+    static func applyAttributes(_ request: FSItem.SetAttributesRequest, toRecord recordNumber: UInt64, fallbackPath: String, onVolume vol: OpaquePointer) throws {
+        if request.isValid(.size) {
+            let rc = fallbackPath.withCString { cPath in
+                thlntfs_truncate_record(vol, recordNumber, cPath, request.size)
+            }
+            guard rc >= 0 else { throw lastPOSIXError() }
+            request.consumedAttributes.insert(.size)
+        }
+
+        let hasAccess = request.isValid(.accessTime)
+        let hasModify = request.isValid(.modifyTime)
+        let hasChange = request.isValid(.changeTime)
+        let hasBirth = request.isValid(.birthTime)
+        if hasAccess || hasModify || hasChange || hasBirth {
+            var aSec = hasAccess ? Int64(request.accessTime.tv_sec) : 0
+            var mSec = hasModify ? Int64(request.modifyTime.tv_sec) : 0
+            var cSec = hasChange ? Int64(request.changeTime.tv_sec) : 0
+            var crSec = hasBirth ? Int64(request.birthTime.tv_sec) : 0
+            let rc = fallbackPath.withCString { cPath in
+                withUnsafePointer(to: &aSec) { ap in
+                    withUnsafePointer(to: &mSec) { mp in
+                        withUnsafePointer(to: &cSec) { cp in
+                            withUnsafePointer(to: &crSec) { crp in
+                                thlntfs_set_times_record(
+                                    vol,
+                                    recordNumber,
+                                    cPath,
+                                    hasAccess ? ap : nil,
+                                    hasModify ? mp : nil,
+                                    hasChange ? cp : nil,
+                                    hasBirth ? crp : nil
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            guard rc == 0 else { throw lastPOSIXError() }
+            if hasAccess { request.consumedAttributes.insert(.accessTime) }
+            if hasModify { request.consumedAttributes.insert(.modifyTime) }
+            if hasChange { request.consumedAttributes.insert(.changeTime) }
+            if hasBirth { request.consumedAttributes.insert(.birthTime) }
+        }
+
+        // NTFS 忽略 POSIX 所有权与权限位；安全消费这些字段防止 Finder/VFS 拷贝报 EPERM/EINVAL
+        for ignorable in [FSItem.Attribute.uid, .gid, .mode, .flags, .allocSize] where request.isValid(ignorable) {
+            request.consumedAttributes.insert(ignorable)
+        }
+    }
+
     static func applyAttributes(_ request: FSItem.SetAttributesRequest, toPath path: String, onVolume vol: OpaquePointer) throws {
         if request.isValid(.size) {
             let rc = path.withCString { cPath in

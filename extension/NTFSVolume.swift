@@ -270,7 +270,12 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                 return
             }
             let childPath = dir.childPath(named: nameStr)
-            try? RustNTFSBridge.applyAttributes(newAttributes, toPath: childPath, onVolume: vol)
+            try? RustNTFSBridge.applyAttributes(
+                newAttributes,
+                toRecord: UInt64(rec),
+                fallbackPath: childPath,
+                onVolume: vol
+            )
             let created = cachedOrNewItem(
                 recordNumber: UInt64(rec),
                 itemType: type,
@@ -283,11 +288,75 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
     }
 
     func createSymbolicLink(named name: FSFileName, inDirectory directory: FSItem, attributes newAttributes: FSItem.SetAttributesRequest, linkContents contents: FSFileName, replyHandler: @escaping (FSItem?, FSFileName?, (any Error)?) -> Void) {
-        replyHandler(nil, nil, NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP)))
+        guard let dir = directory as? NTFSItem,
+              let nameStr = name.string,
+              let targetStr = contents.string ?? String(data: contents.data, encoding: .utf8),
+              !targetStr.isEmpty else {
+            replyHandler(nil, nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL)))
+            return
+        }
+        do {
+            let vol = try requireHandle()
+            var rawAttr = thlntfs_attr_t()
+            let rec = dir.virtualPath.withCString { cParent in
+                nameStr.withCString { cName in
+                    targetStr.withCString { cTarget in
+                        thlntfs_create_symlink(vol, cParent, cName, cTarget, &rawAttr)
+                    }
+                }
+            }
+            guard rec >= 0 else {
+                replyHandler(nil, nil, RustNTFSBridge.lastPOSIXError(fallback: .EIO))
+                return
+            }
+            let childPath = dir.childPath(named: nameStr)
+            try? RustNTFSBridge.applyAttributes(
+                newAttributes,
+                toRecord: UInt64(rec),
+                fallbackPath: childPath,
+                onVolume: vol
+            )
+            let created = cachedOrNewItem(
+                recordNumber: UInt64(rec),
+                itemType: .symlink,
+                virtualPath: childPath
+            )
+            replyHandler(created, FSFileName(string: nameStr), nil)
+        } catch {
+            replyHandler(nil, nil, error)
+        }
     }
 
     func createLink(to item: FSItem, named name: FSFileName, inDirectory directory: FSItem, replyHandler: @escaping (FSFileName?, (any Error)?) -> Void) {
-        replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP)))
+        guard let srcItem = item as? NTFSItem,
+              let dstDir = directory as? NTFSItem,
+              let nameStr = name.string else {
+            replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL)))
+            return
+        }
+        guard srcItem.itemType != .directory else {
+            replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)))
+            return
+        }
+        do {
+            let vol = try requireHandle()
+            var rawAttr = thlntfs_attr_t()
+            let rec = srcItem.virtualPath.withCString { cExisting in
+                dstDir.virtualPath.withCString { cParent in
+                    nameStr.withCString { cName in
+                        thlntfs_create_link(vol, srcItem.recordNumber, cExisting, cParent, cName, &rawAttr)
+                    }
+                }
+            }
+            guard rec >= 0 else {
+                replyHandler(nil, RustNTFSBridge.lastPOSIXError(fallback: .EIO))
+                return
+            }
+            _ = thlntfs_volume_sync(vol)
+            replyHandler(FSFileName(string: nameStr), nil)
+        } catch {
+            replyHandler(nil, error)
+        }
     }
 
     func renameItem(_ item: FSItem, inDirectory sourceDirectory: FSItem, named sourceName: FSFileName, to newName: FSFileName, inDirectory destinationDirectory: FSItem, overItem: FSItem?, replyHandler: @escaping (FSFileName?, (any Error)?) -> Void) {
@@ -298,22 +367,36 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL)))
             return
         }
-        // 跨目录移动返回 EXDEV，使 Finder/系统安全触发跨目录拷贝后删除
-        guard srcDir.recordNumber == dstDir.recordNumber else {
-            replyHandler(nil, NSError(domain: NSPOSIXErrorDomain, code: Int(EXDEV)))
-            return
-        }
         do {
             let vol = try requireHandle()
-            let oldPath = srcItem.virtualPath
-            let rc = oldPath.withCString { cOld in
-                newStr.withCString { cNew in
-                    thlntfs_rename_item(vol, cOld, cNew, overItem != nil)
+            let oldPath = sourceName.string.map { srcDir.childPath(named: $0) } ?? srcItem.virtualPath
+            let rc: Int32
+            if srcDir.recordNumber == dstDir.recordNumber {
+                rc = oldPath.withCString { cOld in
+                    newStr.withCString { cNew in
+                        thlntfs_rename_item(vol, cOld, cNew, overItem != nil)
+                    }
+                }
+            } else {
+                let dstParentPath = dstDir.virtualPath
+                rc = oldPath.withCString { cOld in
+                    dstParentPath.withCString { cDstParent in
+                        newStr.withCString { cNew in
+                            thlntfs_move_item(vol, cOld, cDstParent, cNew, overItem != nil)
+                        }
+                    }
                 }
             }
             guard rc == 0 else {
                 replyHandler(nil, RustNTFSBridge.lastPOSIXError())
                 return
+            }
+            if let dstItem = overItem as? NTFSItem, dstItem.recordNumber != srcItem.recordNumber {
+                stateLock.lock()
+                if itemsByRecord[dstItem.recordNumber] === dstItem {
+                    itemsByRecord.removeValue(forKey: dstItem.recordNumber)
+                }
+                stateLock.unlock()
             }
             srcItem.updateVirtualPath(dstDir.childPath(named: newStr))
             _ = thlntfs_volume_sync(vol)
@@ -386,7 +469,12 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         }
         do {
             let vol = try requireHandle()
-            try RustNTFSBridge.applyAttributes(newAttributes, toPath: ntfsItem.virtualPath, onVolume: vol)
+            try RustNTFSBridge.applyAttributes(
+                newAttributes,
+                toRecord: ntfsItem.recordNumber,
+                fallbackPath: ntfsItem.virtualPath,
+                onVolume: vol
+            )
 
             var rawAttr = thlntfs_attr_t()
             guard thlntfs_stat_record(vol, ntfsItem.recordNumber, &rawAttr) == 0 else {
@@ -432,12 +520,16 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                     default: .file
                     }
                     var fsAttrs: FSItem.Attributes?
+                    var resolvedType = itemType
                     if let req = pctx.attributes {
                         var rawAttr = thlntfs_attr_t()
                         if thlntfs_stat_record(pctx.vol, entry.record_number, &rawAttr) == 0 {
                             let built = FSItem.Attributes()
                             RustNTFSBridge.populateAttributes(rawAttr, into: built, wanted: req)
                             fsAttrs = built
+                            if rawAttr.file_type == UInt8(THLNTFS_FT_SYMLINK.rawValue) {
+                                resolvedType = .symlink
+                            }
                         }
                     }
                     let itemID: FSItem.Identifier = entry.record_number == THLNTFS_ROOT_RECORD
@@ -445,7 +537,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
                         : (FSItem.Identifier(rawValue: entry.record_number) ?? .invalid)
                     let ok = pctx.packer.packEntry(
                         name: FSFileName(string: nameStr),
-                        itemType: itemType,
+                        itemType: resolvedType,
                         itemID: itemID,
                         nextCookie: FSDirectoryCookie(rawValue: nextCookie),
                         attributes: fsAttrs
@@ -472,7 +564,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             let vol = try requireHandle()
             var buf = [CChar](repeating: 0, count: 4096)
             let len = ntfsItem.virtualPath.withCString { cPath in
-                thlntfs_readlink_path(vol, cPath, &buf, buf.count)
+                thlntfs_readlink_record(vol, ntfsItem.recordNumber, cPath, &buf, buf.count)
             }
             guard len >= 0 else {
                 replyHandler(nil, RustNTFSBridge.lastPOSIXError())
@@ -522,7 +614,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             let written: Int64 = contents.withUnsafeBytes { rawBuf in
                 let ptr = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self)
                 return ntfsItem.virtualPath.withCString { cPath in
-                    thlntfs_pwrite_path(vol, cPath, UInt64(offset), ptr, UInt64(contents.count))
+                    thlntfs_pwrite_record(vol, ntfsItem.recordNumber, cPath, UInt64(offset), ptr, UInt64(contents.count))
                 }
             }
             guard written >= 0 else {
