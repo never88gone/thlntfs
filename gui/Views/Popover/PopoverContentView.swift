@@ -11,6 +11,7 @@ public struct PopoverContentView: View {
     public let onOpenSettings: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openSettings) private var openSettings
 
     @MainActor
     public init(
@@ -133,13 +134,23 @@ public struct PopoverContentView: View {
             PopoverFooterView(
                 extensionManager: extensionManager,
                 settings: settings,
-                onOpenSettings: onOpenSettings,
+                onOpenSettings: {
+                    PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                    PreferencesRouter.shared.open(tab: .general)
+                },
+                onOpenAbout: {
+                    PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                    PreferencesRouter.shared.open(tab: .diagnosticsAbout)
+                },
                 onOpenMainWindow: openMainWindow,
                 onRefresh: {
                     Task { await refreshAll() }
                 },
                 onQuit: quit
             )
+            .onAppear {
+                PreferencesRouter.shared.registerOpenHandler { openSettings() }
+            }
         }
         .padding(12)
         .frame(width: 320)

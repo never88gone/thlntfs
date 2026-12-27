@@ -10,10 +10,18 @@
 
 <p align="center">
   <a href="https://testflight.apple.com/join/M4m7u1uJ"><strong>🚀 加入 TestFlight 公测 / Join TestFlight Beta</strong></a> ·
+  <a href="https://www.thltv.com/">官方网站 / Website</a> ·
+  <a href="mailto:support@thltv.com">联系邮箱 / Email</a> ·
+  <a href="https://t.me/tanghulutvos">Telegram 频道</a> ·
   <a href="PRIVACY.md">隐私政策 / Privacy Policy</a> ·
-  <a href="SUPPORT.md">技术支持 / Support</a> ·
-  <a href="https://www.thltv.com/app/thl-ntfs">产品主页 / Website</a>
+  <a href="SUPPORT.md">技术支持 / Support</a>
 </p>
+
+## 📬 联系方式 / Contact
+
+- **官网 / Website:** <https://www.thltv.com/>
+- **邮箱 / Email:** [support@thltv.com](mailto:support@thltv.com)
+- **Telegram 频道 / Channel:** <https://t.me/tanghulutvos>
 
 ---
 

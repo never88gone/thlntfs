@@ -6,6 +6,7 @@ public struct DiagnosticsAboutTab: View {
     @ObservedObject public var extensionManager: FSKitExtensionManager
     @ObservedObject public var settings: Settings
     @Environment(\.locale) private var locale
+    @State private var emailCopied = false
 
     private var isChinese: Bool {
         locale.identifier.hasPrefix("zh")
@@ -152,6 +153,31 @@ public struct DiagnosticsAboutTab: View {
                     }
                 }
 
+                settingGroup(
+                    title: isChinese ? "联系方式与支持" : "Contact & Support",
+                    icon: "bubble.left.and.bubble.right.fill"
+                ) {
+                    VStack(spacing: 8) {
+                        contactRow(
+                            title: isChinese ? "官方网站" : "Official Website",
+                            value: AppConstants.officialWebsiteURL,
+                            icon: "globe",
+                            iconColor: Color.ntfsBlue,
+                            urlString: AppConstants.officialWebsiteURL
+                        )
+
+                        contactEmailRow()
+
+                        contactRow(
+                            title: isChinese ? "Telegram 频道" : "Telegram Channel",
+                            value: AppConstants.telegramChannelURL,
+                            icon: "paperplane.fill",
+                            iconColor: Color(red: 0.16, green: 0.62, blue: 0.90),
+                            urlString: AppConstants.telegramChannelURL
+                        )
+                    }
+                }
+
                 settingGroup(title: L10n.tr("third_party_group_title", isChinese: isChinese), icon: "shippingbox.fill") {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(isChinese ? "THLNTFS 引擎仅包含以下宽松许可（Apache-2.0 / MIT）的纯 Rust 开源组件：" : "THLNTFS integrates the following permissive (Apache-2.0 / MIT) Rust libraries:")
@@ -185,6 +211,115 @@ public struct DiagnosticsAboutTab: View {
             .padding(20)
         }
         .background(Color.ntfsMainBackground)
+    }
+
+    private func contactRow(
+        title: String,
+        value: String,
+        icon: String,
+        iconColor: Color,
+        urlString: String
+    ) -> some View {
+        Button {
+            if let url = URL(string: urlString) {
+                NSWorkspace.shared.open(url)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(iconColor)
+                    .frame(width: 24, height: 24)
+                    .background(iconColor.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Text(value)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(Color.ntfsBlue)
+                }
+
+                Spacer()
+
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            }
+            .padding(8)
+            .background(Color.ntfsSecondaryBackground.opacity(0.6))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .help(urlString)
+    }
+
+    private func contactEmailRow() -> some View {
+        HStack(spacing: 10) {
+            Button {
+                if let url = URL(string: AppConstants.supportMailtoURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "envelope.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color.ntfsGreen)
+                        .frame(width: 24, height: 24)
+                        .background(Color.ntfsGreen.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(isChinese ? "支持邮箱" : "Support Email")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Text(AppConstants.supportEmail)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(Color.ntfsBlue)
+                    }
+
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(AppConstants.supportMailtoURL)
+
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(AppConstants.supportEmail, forType: .string)
+                emailCopied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    emailCopied = false
+                }
+            } label: {
+                Text(emailCopied ? (isChinese ? "已复制" : "Copied") : (isChinese ? "复制" : "Copy"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(emailCopied ? Color.ntfsGreen : .secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.ntfsBadgeBackground)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if let url = URL(string: AppConstants.supportMailtoURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(AppConstants.supportMailtoURL)
+        }
+        .padding(8)
+        .background(Color.ntfsSecondaryBackground.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private func statusPill(label: String, value: String, isHealthy: Bool) -> some View {

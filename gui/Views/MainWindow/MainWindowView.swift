@@ -9,6 +9,7 @@ public struct MainWindowView: View {
     @ObservedObject public var settings: Settings
     public var finderOpener: FinderOpener
 
+    @Environment(\.openSettings) private var openSettings
     @State private var partitions: [DiskPartition] = []
     @State private var selectedPartitionId: String? = nil
     @StateObject private var systemScanner = SystemDiskScanner()
@@ -40,6 +41,14 @@ public struct MainWindowView: View {
                     Task {
                         await refreshAll()
                     }
+                },
+                onOpenContact: {
+                    PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                    PreferencesRouter.shared.open(tab: .diagnosticsAbout)
+                },
+                onOpenSettings: {
+                    PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                    PreferencesRouter.shared.open(tab: .general)
                 }
             )
             .navigationSplitViewColumnWidth(min: 250, ideal: 280, max: 340)
@@ -82,15 +91,93 @@ public struct MainWindowView: View {
                     emptySelectionView
                 }
             }
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            if let url = URL(string: AppConstants.officialWebsiteURL) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label(
+                                settings.isChinese ? "官网: www.thltv.com" : "Website: www.thltv.com",
+                                systemImage: "globe"
+                            )
+                        }
+
+                        Button {
+                            if let url = URL(string: AppConstants.supportMailtoURL) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label(
+                                settings.isChinese ? "邮箱: \(AppConstants.supportEmail)" : "Email: \(AppConstants.supportEmail)",
+                                systemImage: "envelope.fill"
+                            )
+                        }
+
+                        Button {
+                            if let url = URL(string: AppConstants.telegramChannelURL) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label(
+                                settings.isChinese ? "Telegram 频道: tanghulutvos" : "Telegram: tanghulutvos",
+                                systemImage: "paperplane.fill"
+                            )
+                        }
+
+                        Divider()
+
+                        Button {
+                            PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                            PreferencesRouter.shared.open(tab: .diagnosticsAbout)
+                        } label: {
+                            Label(
+                                settings.isChinese ? "关于与诊断详情…" : "Diagnostics & Contact Details…",
+                                systemImage: "info.circle"
+                            )
+                        }
+                    } label: {
+                        Label(
+                            settings.isChinese ? "联系方式" : "Contact",
+                            systemImage: "bubble.left.and.bubble.right"
+                        )
+                    }
+                    .help(settings.isChinese ? "官网、支持邮箱与 Telegram 频道" : "Website, Support Email & Telegram Channel")
+
+                    Button {
+                        PreferencesRouter.shared.registerOpenHandler { openSettings() }
+                        PreferencesRouter.shared.open(tab: .general)
+                    } label: {
+                        Label(L10n.tr("settings", isChinese: settings.isChinese), systemImage: "gearshape")
+                    }
+                    .help(L10n.tr("settings", isChinese: settings.isChinese))
+                }
+            }
         }
         .frame(minWidth: 880, minHeight: 580)
         .onAppear {
+            PreferencesRouter.shared.registerOpenHandler {
+                openSettings()
+            }
             Task {
                 await refreshAll()
                 if selectedPartitionId == nil {
                     selectedPartitionId = partitions.first(where: { $0.fileSystem.isNTFS })?.id ?? partitions.first?.id
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .thlntfsOpenSettings)) { _ in
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .thlntfsOpenAbout)) { _ in
+            PreferencesRouter.shared.selectedTab = .diagnosticsAbout
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
         }
         .onChange(of: systemScanner.physicalPartitions) { _ in
             syncPartitions()

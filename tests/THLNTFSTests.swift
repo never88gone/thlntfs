@@ -7,6 +7,16 @@ final class AppConstantsTests: XCTestCase {
         XCTAssertEqual(AppConstants.extensionBundleId, "com.never88gone.thlntfs.filesystem")
     }
 
+    func testOfficialContactInfo() {
+        XCTAssertEqual(AppConstants.officialWebsiteURL, "https://www.thltv.com/")
+        XCTAssertEqual(AppConstants.supportEmail, "support@thltv.com")
+        XCTAssertEqual(AppConstants.supportMailtoURL, "mailto:support@thltv.com")
+        XCTAssertEqual(AppConstants.telegramChannelURL, "https://t.me/tanghulutvos")
+        XCTAssertNotNil(URL(string: AppConstants.officialWebsiteURL))
+        XCTAssertNotNil(URL(string: AppConstants.supportMailtoURL))
+        XCTAssertNotNil(URL(string: AppConstants.telegramChannelURL))
+    }
+
     func testValidateDeviceAcceptsValidBSDNames() {
         XCTAssertTrue(AppConstants.validateDevice("disk4s1"))
         XCTAssertTrue(AppConstants.validateDevice("disk12s2"))

@@ -8,6 +8,12 @@ public enum AppConstants {
     public static let appGroupId = "group.com.never88gone.thlntfs"
     public static let deviceNamePattern = #"^disk\d+(?:s\d+)+$"#
 
+    // 官方支持与联系方式统一配置
+    public static let officialWebsiteURL = "https://www.thltv.com/"
+    public static let supportEmail = "support@thltv.com"
+    public static let supportMailtoURL = "mailto:support@thltv.com"
+    public static let telegramChannelURL = "https://t.me/tanghulutvos"
+
     /// 验证设备名是否为合法分区标识符（例如 disk4s1，禁止整盘 disk0）
     public static func validateDevice(_ device: String) -> Bool {
         device.range(of: deviceNamePattern, options: .regularExpression) != nil

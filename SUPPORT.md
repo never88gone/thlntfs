@@ -1,9 +1,10 @@
 # THLNTFS 技术支持与使用说明 / Support & User Guide
 
 - **TestFlight 公测下载 / TestFlight Beta:** <https://testflight.apple.com/join/M4m7u1uJ>
-- **官方支持邮箱 / Support Email:** [support@thltv.com](mailto:support@thltv.com)
+- **官网 / Website:** <https://www.thltv.com/>
+- **邮箱 / Support Email:** [support@thltv.com](mailto:support@thltv.com)
+- **Telegram 频道 / Telegram Channel:** <https://t.me/tanghulutvos>
 - **问题反馈 / Issue Tracker:** [github.com/never88gone/thlntfs/issues](https://github.com/never88gone/thlntfs/issues)
-- **官网介绍 / Product Page:** [https://www.thltv.com/app/thl-ntfs](https://www.thltv.com/app/thl-ntfs)
 - **系统要求 / System Requirements:** macOS 15.4 (Sequoia) or later (Universal: Apple Silicon & Intel)
 
 ---
@@ -48,5 +49,7 @@
 On MBR disks, both NTFS and exFAT share partition type `0x07` (`Windows_NTFS`). Because third-party sandboxed FSKit `.appex` modules do not reside in SIP-protected `/System/Library/Filesystems/`, macOS's `StorageKit` (`diskutil` / Disk Utility) can fall back to displaying writable `Windows_NTFS` partitions as `ExFAT`. Your drive remains genuine NTFS underneath (`thlntfs` in `mount` output, and recognized as NTFS on Windows).
 
 ### 4. Contact & Bug Reports
+- Website: <https://www.thltv.com/>
 - Email: [support@thltv.com](mailto:support@thltv.com)
+- Telegram Channel: <https://t.me/tanghulutvos>
 - GitHub Issues: [github.com/never88gone/thlntfs/issues](https://github.com/never88gone/thlntfs/issues)

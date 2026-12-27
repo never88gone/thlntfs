@@ -6,6 +6,8 @@ public struct SidebarView: View {
     public var partitions: [DiskPartition]
     public var isExtensionEnabled: Bool
     public var onRefresh: () -> Void
+    public var onOpenContact: () -> Void
+    public var onOpenSettings: () -> Void
 
     @State private var searchText: String = ""
 
@@ -13,12 +15,20 @@ public struct SidebarView: View {
         selectedPartitionId: Binding<String?>,
         partitions: [DiskPartition],
         isExtensionEnabled: Bool = true,
-        onRefresh: @escaping () -> Void = {}
+        onRefresh: @escaping () -> Void = {},
+        onOpenContact: @escaping () -> Void = {
+            NotificationCenter.default.post(name: .thlntfsOpenAbout, object: nil)
+        },
+        onOpenSettings: @escaping () -> Void = {
+            NotificationCenter.default.post(name: .thlntfsOpenSettings, object: nil)
+        }
     ) {
         self._selectedPartitionId = selectedPartitionId
         self.partitions = partitions
         self.isExtensionEnabled = isExtensionEnabled
         self.onRefresh = onRefresh
+        self.onOpenContact = onOpenContact
+        self.onOpenSettings = onOpenSettings
     }
 
     @Environment(\.locale) private var locale
@@ -114,16 +124,40 @@ public struct SidebarView: View {
 
                 Spacer()
 
-                Button(action: onRefresh) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .padding(6)
-                        .background(Color.ntfsBadgeBackground)
-                        .clipShape(Circle())
+                HStack(spacing: 6) {
+                    Button(action: onOpenContact) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .padding(6)
+                            .background(Color.ntfsBadgeBackground)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isChinese ? "关于与联系方式" : "About & Contact")
+
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .padding(6)
+                            .background(Color.ntfsBadgeBackground)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("settings", isChinese: isChinese))
+
+                    Button(action: onRefresh) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .padding(6)
+                            .background(Color.ntfsBadgeBackground)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("rescan_disks_hint", isChinese: isChinese))
                 }
-                .buttonStyle(.plain)
-                .help(L10n.tr("rescan_disks_hint", isChinese: isChinese))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

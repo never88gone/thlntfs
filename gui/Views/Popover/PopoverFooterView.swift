@@ -6,6 +6,7 @@ public struct PopoverFooterView: View {
     @ObservedObject public var extensionManager: FSKitExtensionManager
     @ObservedObject public var settings: Settings
     public let onOpenSettings: () -> Void
+    public let onOpenAbout: () -> Void
     public let onOpenMainWindow: () -> Void
     public let onRefresh: () -> Void
     public let onQuit: () -> Void
@@ -16,6 +17,9 @@ public struct PopoverFooterView: View {
         extensionManager: FSKitExtensionManager,
         settings: Settings,
         onOpenSettings: @escaping () -> Void,
+        onOpenAbout: @escaping () -> Void = {
+            NotificationCenter.default.post(name: .thlntfsOpenAbout, object: nil)
+        },
         onOpenMainWindow: @escaping () -> Void,
         onRefresh: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -23,6 +27,7 @@ public struct PopoverFooterView: View {
         self.extensionManager = extensionManager
         self.settings = settings
         self.onOpenSettings = onOpenSettings
+        self.onOpenAbout = onOpenAbout
         self.onOpenMainWindow = onOpenMainWindow
         self.onRefresh = onRefresh
         self.onQuit = onQuit
@@ -36,6 +41,13 @@ public struct PopoverFooterView: View {
             .buttonStyle(.glassIcon(colorScheme: colorScheme))
             .accessibilityLabel(L10n.tr("open_main_window", isChinese: settings.isChinese))
             .help(L10n.openMainWindow(isChinese: settings.isChinese))
+
+            Button(action: onOpenAbout) {
+                Image(systemName: "info.circle")
+            }
+            .buttonStyle(.glassIcon(colorScheme: colorScheme))
+            .accessibilityLabel(settings.isChinese ? "关于与联系方式" : "About & Contact")
+            .help(settings.isChinese ? "关于与联系方式" : "About & Contact")
 
             Button(action: onOpenSettings) {
                 SettingsGearGlyph(color: .secondary)

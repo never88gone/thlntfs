@@ -85,6 +85,34 @@ struct THLNTFSApp: App {
             .environment(\.locale, settings.effectiveLocale)
         }
         .defaultSize(width: 900, height: 600)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button(settings.isChinese ? "关于 THLNTFS 与联系方式" : "About THLNTFS & Contact") {
+                    openAboutAndContactWindow()
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button(settings.isChinese ? "访问官网 (\(AppConstants.officialWebsiteURL))" : "Official Website (\(AppConstants.officialWebsiteURL))") {
+                    if let url = URL(string: AppConstants.officialWebsiteURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Button(settings.isChinese ? "发送邮件 (\(AppConstants.supportEmail))" : "Email Support (\(AppConstants.supportEmail))") {
+                    if let url = URL(string: AppConstants.supportMailtoURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Button(settings.isChinese ? "Telegram 频道" : "Telegram Channel") {
+                    if let url = URL(string: AppConstants.telegramChannelURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Divider()
+                Button(settings.isChinese ? "打开“诊断与关于”..." : "Open Diagnostics & About...") {
+                    openAboutAndContactWindow()
+                }
+            }
+        }
 
         SwiftUI.Settings {
             MainPreferencesWindowView(
@@ -139,17 +167,20 @@ struct THLNTFSApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .thlntfsOpenSettings)) { _ in
                     openPreferencesWindow()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .thlntfsOpenAbout)) { _ in
+                    openAboutAndContactWindow()
+                }
         }
         .menuBarExtraStyle(.window)
     }
 
     @MainActor
     private func openPreferencesWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 14.0, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-        }
+        PreferencesRouter.shared.open()
+    }
+
+    @MainActor
+    private func openAboutAndContactWindow() {
+        PreferencesRouter.shared.open(tab: .diagnosticsAbout)
     }
 }
