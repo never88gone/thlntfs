@@ -7,6 +7,7 @@ public enum AppConstants {
     public static let settingsKeyPrefix = "com.never88gone.thlntfs"
     public static let appGroupId = "group.com.never88gone.thlntfs"
     public static let deviceNamePattern = #"^disk\d+(?:s\d+)+$"#
+    public static let minimumMacOSVersion = "15.4"
 
     // 官方支持与联系方式统一配置
     public static let officialWebsiteURL = "https://www.thltv.com/"

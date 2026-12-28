@@ -17,6 +17,21 @@ final class AppConstantsTests: XCTestCase {
         XCTAssertNotNil(URL(string: AppConstants.telegramChannelURL))
     }
 
+    func testMinimumSystemVersionMatchesBundleAndExtension() throws {
+        XCTAssertEqual(AppConstants.minimumMacOSVersion, "15.4")
+        let appMin = Bundle.main.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String
+        XCTAssertEqual(appMin, AppConstants.minimumMacOSVersion)
+
+        let extInfoURL = try XCTUnwrap(
+            Bundle.main.builtInPlugInsURL?
+                .deletingLastPathComponent()
+                .appendingPathComponent("Extensions/THLNTFSFileSystem.appex/Contents/Info.plist")
+        )
+        let data = try Data(contentsOf: extInfoURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["LSMinimumSystemVersion"] as? String, AppConstants.minimumMacOSVersion)
+    }
+
     func testValidateDeviceAcceptsValidBSDNames() {
         XCTAssertTrue(AppConstants.validateDevice("disk4s1"))
         XCTAssertTrue(AppConstants.validateDevice("disk12s2"))

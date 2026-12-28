@@ -138,6 +138,13 @@ public struct DiagnosticsAboutTab: View {
                             Text(isChinese ? "版本 \(versionLabel) (FSKit 原生沙箱架构)" : "Version \(versionLabel) (Native FSKit Sandbox)")
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
+                            Text(
+                                isChinese
+                                    ? "最低系统要求：macOS \(AppConstants.minimumMacOSVersion)+ (Apple Silicon & Intel)"
+                                    : "Requires macOS \(AppConstants.minimumMacOSVersion)+ (Apple Silicon & Intel)"
+                            )
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
 
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark.seal.fill")
