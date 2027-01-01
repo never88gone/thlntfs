@@ -262,28 +262,32 @@ final class THLNTFSUITests: XCTestCase {
         XCTAssertTrue(statusItem.waitForExistence(timeout: 8), "菜单栏 StatusItem 未就绪")
         statusItem.click()
 
-        let openMainInPopover = app.descendants(matching: .any).matching(
+        let popoverDialog = app.dialogs.firstMatch
+        let openMainInPopover = popoverDialog.descendants(matching: .any).matching(
             NSPredicate(
                 format: "label CONTAINS '打开主管理窗口' OR label CONTAINS 'Open Main Window' OR title CONTAINS '打开主管理窗口' OR title CONTAINS 'Open Main Window'"
             )
         ).firstMatch
-        if !openMainInPopover.waitForExistence(timeout: 3) {
+        if !popoverDialog.waitForExistence(timeout: 3) {
             statusItem.click()
         }
         XCTAssertTrue(
-            openMainInPopover.waitForExistence(timeout: 6),
+            popoverDialog.waitForExistence(timeout: 5) && openMainInPopover.waitForExistence(timeout: 5),
             "点击菜单栏图标后 Popover 卡片应展示“打开主管理窗口”按钮/链接，当前菜单弹窗树: \(app.dialogs.debugDescription)"
         )
 
         // 验证菜单栏卡片中不含任何旧版 microVM/NFS 字样
-        let legacyText = app.staticTexts.matching(
+        let legacyText = popoverDialog.staticTexts.matching(
             NSPredicate(format: "label CONTAINS[c] 'microVM' OR value CONTAINS[c] 'microVM'")
         ).firstMatch
         XCTAssertFalse(legacyText.exists, "菜单栏弹窗不得残留旧版 microVM 文案")
 
-        // 先按 ESC 收起菜单栏 Popover，避免 Popover 拦截主窗口关闭点击
+        // 先按 ESC 收起菜单栏 Popover；若当前焦点在后台窗口则再点击一次菜单栏图标原生 toggle 收起
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertFalse(openMainInPopover.waitForExistence(timeout: 2), "按 ESC 后菜单栏 Popover 应收起")
+        if popoverDialog.waitForExistence(timeout: 1) {
+            statusItem.click()
+        }
+        XCTAssertFalse(popoverDialog.waitForExistence(timeout: 3), "收起菜单栏图标后 Popover 应关闭")
 
         // 关闭当前主窗口（应隐藏主窗口并继续在菜单栏驻留，不退出进程）
         let closeBtn = win.buttons[XCUIIdentifierCloseWindow]
