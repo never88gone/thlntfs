@@ -85,8 +85,8 @@ public struct SidebarView: View {
             Divider()
                 .background(Color.ntfsBorderColor)
 
-            // 分组列表（使用自定义 SidebarDiskRow 选中背景，禁用系统 List 默认高亮黑框）
-            List {
+            // 分组列表（支持原生方向键导航与 VoiceOver 选择，使用自定义 SidebarDiskRow 选中样式）
+            List(selection: $selectedPartitionId) {
                 ForEach(groups) { group in
                     Section(header: sectionHeader(for: group)) {
                         ForEach(group.partitions) { partition in
@@ -94,12 +94,10 @@ public struct SidebarView: View {
                                 partition: partition,
                                 isSelected: selectedPartitionId == partition.id
                             )
+                            .tag(partition.id)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                             .listRowSeparator(.hidden)
-                            .onTapGesture {
-                                selectedPartitionId = partition.id
-                            }
                         }
                     }
                 }

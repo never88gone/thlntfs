@@ -12,6 +12,7 @@ public struct ThroughputVisualizerView: View {
     @State private var isTransferring: Bool = false
     @State private var historyBars: [CGFloat] = Array(repeating: 0.0, count: 12)
     @State private var observedPeakMBps: Double = 10.0
+    @ObservedObject private var windowRegistry = MainWindowRegistry.shared
 
     private let timer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
     @Environment(\.locale) private var locale
@@ -100,7 +101,13 @@ public struct ThroughputVisualizerView: View {
         .onChange(of: isMounted) { _ in
             resetBaseline()
         }
+        .onChange(of: windowRegistry.isWindowVisible) { visible in
+            if visible {
+                resetBaseline()
+            }
+        }
         .onReceive(timer) { _ in
+            guard windowRegistry.isWindowVisible else { return }
             sampleRealHardwareThroughput()
         }
     }

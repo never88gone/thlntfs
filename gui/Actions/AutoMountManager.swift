@@ -16,6 +16,7 @@ public final class AutoMountManager: ObservableObject {
         drives: [Drive],
         openFinderOnMount: Bool = false,
         notificationsEnabled: Bool = true,
+        isChinese: Bool? = nil,
         finderOpener: FinderOpener? = nil,
         notificationManager: NotificationManager = .shared
     ) {
@@ -41,7 +42,8 @@ public final class AutoMountManager: ObservableObject {
                 if notificationsEnabled {
                     notificationManager.postMountSuccess(
                         volumeLabel: label,
-                        isReadOnly: drive.isReadOnly
+                        isReadOnly: drive.isReadOnly,
+                        isChinese: isChinese
                     )
                 }
                 if openFinderOnMount {

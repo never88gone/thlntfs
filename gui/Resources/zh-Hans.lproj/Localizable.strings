@@ -310,6 +310,8 @@
 "notify_dirty_body" = "“%@”未在 Windows 中正常弹出。为防数据损坏，已自动保护性挂载为只读。";
 "notify_error_title" = "NTFS 挂载失败";
 "notify_error_body" = "挂载“%@”时发生错误：%@";
+"notify_update_title" = "THLNTFS 有新版本可用";
+"notify_update_body" = "发现新版本 %@，欢迎前往官网或 App Store 更新体验最新优化。";
 
 /* 磁盘高级操作日志与状态 */
 "startup_setting_in_progress" = "正在设置“%@”为启动盘...";

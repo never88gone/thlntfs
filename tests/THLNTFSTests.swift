@@ -64,6 +64,41 @@ final class SettingsAndL10nTests: XCTestCase {
     func testLocalizationKeysPresent() {
         XCTAssertFalse(L10n.tr("fskit_setup_title", isChinese: true).isEmpty)
         XCTAssertFalse(L10n.tr("fskit_setup_title", isChinese: false).isEmpty)
+        XCTAssertNotEqual(L10n.tr("notify_update_title", isChinese: true), "notify_update_title")
+        XCTAssertNotEqual(L10n.tr("notify_update_title", isChinese: false), "notify_update_title")
+        XCTAssertNotEqual(L10n.tr("notify_update_body", isChinese: true), "notify_update_body")
+        XCTAssertNotEqual(L10n.tr("notify_update_body", isChinese: false), "notify_update_body")
+    }
+
+    func testNTFSVolumeLabelValidation() {
+        XCTAssertNil(DiskPartition.validateNTFSVolumeLabel("Win10_备份", isChinese: true))
+        XCTAssertNil(DiskPartition.validateNTFSVolumeLabel(String(repeating: "A", count: 32), isChinese: false))
+        XCTAssertNotNil(DiskPartition.validateNTFSVolumeLabel("   ", isChinese: true))
+        XCTAssertNotNil(DiskPartition.validateNTFSVolumeLabel(String(repeating: "A", count: 33), isChinese: true))
+        for bad in ["a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b"] {
+            XCTAssertNotNil(DiskPartition.validateNTFSVolumeLabel(bad, isChinese: false), "Expected failure for \(bad)")
+        }
+    }
+
+    func testTooltipCopyIsBilingualAndFreeOfLegacyV1Terms() {
+        for control in TooltipCopy.Control.allCases {
+            let zh = TooltipCopy.text(for: control, isChinese: true)
+            let en = TooltipCopy.text(for: control, isChinese: false)
+            XCTAssertFalse(zh.isEmpty)
+            XCTAssertFalse(en.isEmpty)
+            XCTAssertNotEqual(zh, en)
+            XCTAssertFalse(en.localizedCaseInsensitiveContains("microVM"))
+            XCTAssertFalse(en.localizedCaseInsensitiveContains("private network"))
+            XCTAssertFalse(en.localizedCaseInsensitiveContains("NFS"))
+        }
+    }
+
+    func testBookmarkKeysIsolateByVolumeUUID() {
+        let keyA = DiskOperationController.primaryBookmarkKey(mountPoint: "/Volumes/Win10", uuid: "UUID-AAAA")
+        let keyB = DiskOperationController.primaryBookmarkKey(mountPoint: "/Volumes/Win10", uuid: "UUID-BBBB")
+        XCTAssertNotEqual(keyA, keyB)
+        let lookup = DiskOperationController.bookmarkLookupKeys(mountPoint: "/Volumes/Win10", uuid: "UUID-AAAA")
+        XCTAssertEqual(lookup, [keyA, "thlntfs.bookmark./Volumes/Win10"])
     }
 }
 

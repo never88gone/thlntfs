@@ -50,5 +50,60 @@ public struct MainPreferencesWindowView: View {
             }
         }
         .frame(width: 580, height: 600)
+        .background(PreferencesWindowVisibilityHook())
+    }
+}
+
+private struct PreferencesWindowVisibilityHook: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                context.coordinator.observe(window: window)
+                Task { @MainActor in
+                    MainWindowRegistry.shared.isPreferencesVisible = window.isVisible
+                }
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator: NSObject {
+        private var closeObserver: NSObjectProtocol?
+        private var keyObserver: NSObjectProtocol?
+
+        func observe(window: NSWindow) {
+            if closeObserver != nil { return }
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    MainWindowRegistry.shared.isPreferencesVisible = false
+                    MainWindowRegistry.shared.refreshActivationPolicy()
+                }
+            }
+            keyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    MainWindowRegistry.shared.isPreferencesVisible = true
+                }
+            }
+        }
+
+        deinit {
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        }
     }
 }

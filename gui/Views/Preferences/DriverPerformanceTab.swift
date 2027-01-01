@@ -53,9 +53,9 @@ public struct DriverPerformanceTab: View {
                             color: Color.ntfsTeal,
                             title: isChinese ? "用户态 LRU 块缓存容量" : "User-Space LRU Block Cache",
                             subtitle: isChinese
-                                ? "当前引擎固定分配 2,048 个块缓存槽位（约 8 MiB）以兼顾随机读写命中率与低内存占用"
-                                : "Engine allocates 2,048 block cache slots (~8 MiB) balancing random I/O locality with low footprint",
-                            value: "8 MiB"
+                                ? "当前引擎固定分配 8,192 个块缓存槽位（约 32 MiB）以兼顾随机读写命中率与低内存占用"
+                                : "Engine allocates 8,192 block cache slots (~32 MiB) balancing random I/O locality with low footprint",
+                            value: "32 MiB"
                         )
 
                         metricRow(

@@ -97,6 +97,12 @@ typedef struct {
 /* Callback for readdir; return non-zero to continue, 0 to pause (packer full). */
 typedef int (*thlntfs_dirent_cb)(void *ctx, const thlntfs_dirent_t *entry, uint64_t next_cookie);
 
+/* Callback for batched readdir with inline attributes (attr may be NULL if include_attrs is false or stat unavailable). */
+typedef int (*thlntfs_dirent_attr_cb)(void *ctx,
+                                      const thlntfs_dirent_t *entry,
+                                      const thlntfs_attr_t *attr,
+                                      uint64_t next_cookie);
+
 /* Thread-local diagnostics */
 const char *thlntfs_last_error(void);
 int thlntfs_last_errno(void);
@@ -129,6 +135,13 @@ int thlntfs_readdir(thlntfs_volume_t *vol,
                     uint64_t start_cookie,
                     thlntfs_dirent_cb cb,
                     void *cb_ctx);
+
+int thlntfs_readdir_with_attrs(thlntfs_volume_t *vol,
+                               uint64_t dir_record,
+                               uint64_t start_cookie,
+                               bool include_attrs,
+                               thlntfs_dirent_attr_cb cb,
+                               void *cb_ctx);
 
 /* Data read & positional write */
 int64_t thlntfs_read_record(thlntfs_volume_t *vol,

@@ -815,3 +815,103 @@ fn test_fragmented_writes_enospc_boundary_and_space_reclaim() {
     assert_eq!(thlntfs_fsck(&cfg, false, &mut dirty), 0);
     unsafe { drop(Box::from_raw(disk_ptr)); }
 }
+
+
+#[test]
+fn test_readdir_with_attrs_batched_and_symlink_classification() {
+    use std::collections::HashMap;
+
+    let disk_size = 16 * 1024 * 1024usize;
+    let disk_ptr = Box::into_raw(Box::new(MemDisk::new(disk_size)));
+    let cfg = ThlntfsBlockdevCfg {
+        read: Some(mem_read),
+        write: Some(mem_write),
+        flush: Some(mem_flush),
+        ctx: disk_ptr as *mut c_void,
+        size_bytes: disk_size as u64,
+        block_size: 4096,
+    };
+
+    let label = CString::new("BATCHED").unwrap();
+    assert_eq!(thlntfs_mkfs(&cfg, 4096, label.as_ptr()), 0);
+    let vol = thlntfs_volume_mount(&cfg, false, false);
+    assert!(!vol.is_null());
+
+    let root = CString::new("/").unwrap();
+    let dir_name = CString::new("sub").unwrap();
+    assert!(thlntfs_create_item(vol, root.as_ptr(), dir_name.as_ptr(), true, std::ptr::null_mut()) > 5);
+
+    let sym_name = CString::new("link").unwrap();
+    let sym_target = CString::new("item_001.bin").unwrap();
+    assert!(thlntfs_create_symlink(vol, root.as_ptr(), sym_name.as_ptr(), sym_target.as_ptr(), std::ptr::null_mut()) > 5);
+
+    for i in 0..160 {
+        let fname = CString::new(format!("item_{i:03}.bin")).unwrap();
+        let rc = thlntfs_create_item(vol, root.as_ptr(), fname.as_ptr(), false, std::ptr::null_mut());
+        assert!(rc > 5);
+    }
+    let payload = b"batched-stat-size";
+    let f0 = CString::new("/item_000.bin").unwrap();
+    assert_eq!(
+        thlntfs_pwrite_path(vol, f0.as_ptr(), 0, payload.as_ptr(), payload.len() as u64),
+        payload.len() as i64
+    );
+
+    struct BatchCtx {
+        entries: Vec<(String, u8, u64)>,
+        next_cookie: u64,
+        limit: usize,
+    }
+    unsafe extern "C" fn collect_attr_cb(
+        ctx: *mut c_void,
+        entry: *const ThlntfsDirent,
+        attr: *const ThlntfsAttr,
+        next_cookie: u64,
+    ) -> std::ffi::c_int {
+        let state = unsafe { &mut *(ctx as *mut BatchCtx) };
+        let name = unsafe { CStr::from_ptr((*entry).name.as_ptr()) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(!attr.is_null(), "expected inline attr for {name}");
+        let size = unsafe { (*attr).size };
+        assert_eq!(unsafe { (*entry).file_type }, unsafe { (*attr).file_type });
+        state.entries.push((name, unsafe { (*entry).file_type }, size));
+        state.next_cookie = next_cookie;
+        if state.entries.len() >= state.limit { 0 } else { 1 }
+    }
+
+    let mut all: HashMap<String, (u8, u64)> = HashMap::new();
+    let mut cookie = 0u64;
+    loop {
+        let mut ctx = BatchCtx {
+            entries: Vec::new(),
+            next_cookie: cookie,
+            limit: 64,
+        };
+        let rc = thlntfs_readdir_with_attrs(
+            vol,
+            THLNTFS_ROOT_RECORD,
+            cookie,
+            true,
+            Some(collect_attr_cb),
+            &mut ctx as *mut BatchCtx as *mut c_void,
+        );
+        assert_eq!(rc, 0);
+        if ctx.entries.is_empty() {
+            break;
+        }
+        for (name, ftype, size) in ctx.entries {
+            assert!(all.insert(name.clone(), (ftype, size)).is_none(), "duplicate {name}");
+        }
+        cookie = ctx.next_cookie;
+    }
+
+    assert_eq!(all.len(), 162);
+    assert_eq!(all.get("sub").map(|v| v.0), Some(THLNTFS_FT_DIR));
+    assert_eq!(all.get("link").map(|v| v.0), Some(THLNTFS_FT_SYMLINK));
+    assert_eq!(all.get("item_000.bin"), Some(&(THLNTFS_FT_FILE, payload.len() as u64)));
+
+    thlntfs_volume_unmount(vol);
+    unsafe { drop(Box::from_raw(disk_ptr)); }
+}

@@ -13,7 +13,7 @@ use fs_ntfs::write;
 
 use crate::{
     copy_str_to_c, cstr_to_str, ffi_guard, set_error, set_ntfs_error,
-    DirentCb, ThlntfsAttr, ThlntfsDirent, ThlntfsVolume,
+    DirentAttrCb, DirentCb, ThlntfsAttr, ThlntfsDirent, ThlntfsVolume,
     THLNTFS_FT_DIR, THLNTFS_FT_FILE, THLNTFS_FT_SYMLINK, THLNTFS_NAME_MAX_BYTES,
     THLNTFS_ROOT_RECORD,
 };
@@ -158,25 +158,34 @@ pub extern "C" fn thlntfs_lookup_in_dir(
                 return -1;
             }
         };
-        let upcase = match UpcaseTable::load_io(&mut *io) {
-            Ok(u) => u,
-            Err(e) => {
-                set_ntfs_error(&e);
-                return -1;
-            }
-        };
 
-        // 优先精确匹配，其次 NTFS 大小写不敏感匹配
-        let found = entries
+        // 优先精确匹配；仅当精确匹配未命中时再走 NTFS 大小写不敏感匹配，优先复用挂载期缓存的 $UpCase 表
+        let exact_match = entries
             .iter()
             .filter(|e| read::listed_to_hosts(e))
-            .find(|e| e.name == target_name)
-            .or_else(|| {
-                entries
-                    .iter()
-                    .filter(|e| read::listed_to_hosts(e))
-                    .find(|e| names_equal_ntfs(&upcase, &e.name, target_name))
-            });
+            .find(|e| e.name == target_name);
+
+        let found = if let Some(hit) = exact_match {
+            Some(hit)
+        } else {
+            let loaded_upcase;
+            let upcase: &UpcaseTable = if let Some(ref cached) = vol_ref.upcase {
+                cached
+            } else {
+                loaded_upcase = match UpcaseTable::load_io(&mut *io) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        set_ntfs_error(&e);
+                        return -1;
+                    }
+                };
+                &loaded_upcase
+            };
+            entries
+                .iter()
+                .filter(|e| read::listed_to_hosts(e))
+                .find(|e| names_equal_ntfs(upcase, &e.name, target_name))
+        };
 
         let Some(matched) = found else {
             set_error(libc::ENOENT, format!("entry '{target_name}' not found"));
@@ -267,7 +276,7 @@ pub extern "C" fn thlntfs_readdir(
                 return -1;
             }
         };
-        // 必须先释放卷互斥锁再触发 C/Swift 回调，防止回调调用 thlntfs_stat_record 时不可重入死锁
+        // 必须先释放卷互斥锁再触发 C/Swift 回调，防止回调重入死锁
         drop(io);
         // 按 UTF-8 稳定排序确保增量 cookie 分页不重不漏
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -283,6 +292,101 @@ pub extern "C" fn thlntfs_readdir(
             if keep_going == 0 {
                 break;
             }
+        }
+        0
+    })
+}
+
+/// 批量目录枚举（按需一次性在单次卷锁内取齐每批 128 项的元数据，消除 N+1 跨 FFI 锁开销）
+#[no_mangle]
+pub extern "C" fn thlntfs_readdir_with_attrs(
+    vol: *mut ThlntfsVolume,
+    dir_record: u64,
+    start_cookie: u64,
+    include_attrs: bool,
+    cb: DirentAttrCb,
+    cb_ctx: *mut c_void,
+) -> c_int {
+    ffi_guard(-1, || {
+        if vol.is_null() {
+            set_error(libc::EINVAL, "null volume handle");
+            return -1;
+        }
+        let Some(callback) = cb else {
+            set_error(libc::EINVAL, "null dirent attr callback");
+            return -1;
+        };
+        let vol_ref = unsafe { &*vol };
+        let mut entries: Vec<_> = {
+            let Ok(mut io) = vol_ref.io.lock() else {
+                set_error(libc::EIO, "volume mutex poisoned");
+                return -1;
+            };
+            match read::read_dir_entries(&mut *io, dir_record) {
+                Ok(list) => list.into_iter().filter(read::listed_to_hosts).collect(),
+                Err(e) => {
+                    set_ntfs_error(&e);
+                    return -1;
+                }
+            }
+        };
+
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let start = start_cookie as usize;
+        if start >= entries.len() {
+            return 0;
+        }
+
+        const BATCH_SIZE: usize = 128;
+        let remaining = &entries[start..];
+        let mut batch_offset = 0usize;
+
+        while batch_offset < remaining.len() {
+            let batch_end = (batch_offset + BATCH_SIZE).min(remaining.len());
+            let slice = &remaining[batch_offset..batch_end];
+
+            let mut prepared: Vec<(ThlntfsDirent, Option<ThlntfsAttr>, u64)> =
+                Vec::with_capacity(slice.len());
+
+            if include_attrs {
+                let Ok(mut io) = vol_ref.io.lock() else {
+                    set_error(libc::EIO, "volume mutex poisoned");
+                    return -1;
+                };
+                for (i, item) in slice.iter().enumerate() {
+                    let next_cookie = (start + batch_offset + i + 1) as u64;
+                    if let Ok(stat) = read::read_stat(&mut *io, item.record_number) {
+                        let attr =
+                            stat_to_attr_with_io(&mut *io, item.record_number, vol_ref.cluster_size, &stat);
+                        let dirent =
+                            fill_dirent_type(item.record_number, attr.file_type, &item.name);
+                        prepared.push((dirent, Some(attr), next_cookie));
+                    } else {
+                        let dirent = fill_dirent(item.record_number, item.is_dir, &item.name);
+                        prepared.push((dirent, None, next_cookie));
+                    }
+                }
+            } else {
+                for (i, item) in slice.iter().enumerate() {
+                    let next_cookie = (start + batch_offset + i + 1) as u64;
+                    let dirent = fill_dirent(item.record_number, item.is_dir, &item.name);
+                    prepared.push((dirent, None, next_cookie));
+                }
+            }
+
+            // 锁外派发 C/Swift 回调，防止重入死锁且当 packer 满时提前停止后续批处理
+            for (dirent, attr_opt, next_cookie) in &prepared {
+                let attr_ptr = attr_opt
+                    .as_ref()
+                    .map(|a| a as *const ThlntfsAttr)
+                    .unwrap_or(std::ptr::null());
+                let keep_going = unsafe { callback(cb_ctx, dirent, attr_ptr, *next_cookie) };
+                if keep_going == 0 {
+                    return 0;
+                }
+            }
+
+            batch_offset = batch_end;
         }
         0
     })

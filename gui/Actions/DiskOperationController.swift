@@ -24,41 +24,51 @@ public final class DiskOperationController: ObservableObject {
         NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
     }
 
-    /// 真实重命名卷标（沙盒环境下先获取用户选定卷根目录授权并通过 FSKit VFS 属性透传；绝不先改 UI 演戏）
-    public func renameVolume(partition: DiskPartition, newLabel: String) async -> Bool {
+    /// 真实重命名卷标（沙盒环境下先校验合法性并获取用户选定卷根目录授权，再通过 FSKit VFS 属性透传）
+    public func renameVolume(partition: DiskPartition, newLabel: String, isChinese: Bool? = nil) async -> Bool {
         let label = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
+        guard !partition.isInternal, AppConstants.validateDevice(partition.bsdName) else {
             lastErrorMessage = L10n.text(
-                "不支持重命名内置磁盘或无效名称",
-                en: "Renaming internal disks or using an empty label is not supported."
+                "不支持重命名内置磁盘或无效设备",
+                en: "Renaming internal or invalid disks is not supported.",
+                isChinese: isChinese
             )
+            return false
+        }
+        if let validationError = DiskPartition.validateNTFSVolumeLabel(label, isChinese: isChinese) {
+            lastErrorMessage = validationError
             return false
         }
         guard let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
             lastErrorMessage = L10n.text(
                 "请先确保磁盘卷处于已挂载状态后再重命名",
-                en: "Mount the volume before renaming it."
+                en: "Mount the volume before renaming it.",
+                isChinese: isChinese
             )
             return false
         }
 
         isOperating = true
         lastErrorMessage = nil
-        operationLogs = [L10n.tr("op_log_updating_label", partition.bsdName, label)]
+        operationLogs = [L10n.tr("op_log_updating_label", partition.bsdName, label, isChinese: isChinese)]
 
         defer { isOperating = false }
 
         if SystemDiskScanner.isSandboxed {
             guard let scopedURL = resolveOrRequestDirectoryAccess(
                 mountPoint: mountPoint,
+                uuid: partition.uuid,
                 promptMessage: L10n.text(
                     "请点击下方按钮授予“\(mountPoint)”目录的写入权限，以应用新卷标名称。",
-                    en: "Grant access to \"\(mountPoint)\" so THLNTFS can update the volume label."
-                )
+                    en: "Grant access to \"\(mountPoint)\" so THLNTFS can update the volume label.",
+                    isChinese: isChinese
+                ),
+                isChinese: isChinese
             ) else {
                 lastErrorMessage = L10n.text(
                     "未获取目录写入权限，已取消重命名",
-                    en: "Directory access was not granted; rename cancelled."
+                    en: "Directory access was not granted; rename cancelled.",
+                    isChinese: isChinese
                 )
                 isOperationSuccessful = false
                 return false
@@ -101,11 +111,12 @@ public final class DiskOperationController: ObservableObject {
     }
 
     /// 真实写入或移除磁盘根目录 `.metadata_never_index`，沙盒下需先经过 `NSOpenPanel` 目录授权，失败如实返回 `false`
-    public func toggleSpotlight(partition: DiskPartition, disable: Bool) -> Bool {
+    public func toggleSpotlight(partition: DiskPartition, disable: Bool, isChinese: Bool? = nil) -> Bool {
         guard !partition.isInternal, let mountPoint = partition.mountPoint, !mountPoint.isEmpty else {
             lastErrorMessage = L10n.text(
                 "磁盘未挂载，无法修改 Spotlight 索引状态",
-                en: "Mount the volume before changing Spotlight indexing settings."
+                en: "Mount the volume before changing Spotlight indexing settings.",
+                isChinese: isChinese
             )
             return false
         }
@@ -117,14 +128,18 @@ public final class DiskOperationController: ObservableObject {
         if SystemDiskScanner.isSandboxed {
             guard let scoped = resolveOrRequestDirectoryAccess(
                 mountPoint: mountPoint,
+                uuid: partition.uuid,
                 promptMessage: L10n.text(
                     "请授权访问“\(mountPoint)”以\(disable ? "创建" : "移除") .metadata_never_index 控制文件。",
-                    en: "Grant access to \"\(mountPoint)\" to \(disable ? "create" : "remove") .metadata_never_index."
-                )
+                    en: "Grant access to \"\(mountPoint)\" to \(disable ? "create" : "remove") .metadata_never_index.",
+                    isChinese: isChinese
+                ),
+                isChinese: isChinese
             ) else {
                 lastErrorMessage = L10n.text(
                     "未授予卷根目录权限，Spotlight 设置未生效",
-                    en: "Volume root access was not granted; Spotlight setting unchanged."
+                    en: "Volume root access was not granted; Spotlight setting unchanged.",
+                    isChinese: isChinese
                 )
                 return false
             }
@@ -337,29 +352,51 @@ public final class DiskOperationController: ObservableObject {
         isOperationSuccessful = false
     }
 
-    // MARK: - App Sandbox Security-Scoped Bookmark 管理
+    // MARK: - App Sandbox Security-Scoped Bookmark 管理（优先按卷 UUID 隔离，防止同名不同盘错配）
 
-    private func resolveOrRequestDirectoryAccess(mountPoint: String, promptMessage: String) -> URL? {
-        let key = "thlntfs.bookmark.\(mountPoint)"
-        if let bookmarkData = defaults.data(forKey: key) {
-            var isStale = false
-            if let resolved = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            ), resolved.path == mountPoint {
-                if isStale, let fresh = try? resolved.bookmarkData(options: [.withSecurityScope]) {
-                    defaults.set(fresh, forKey: key)
+    nonisolated public static func primaryBookmarkKey(mountPoint: String, uuid: String?) -> String {
+        let trimmedUUID = uuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedUUID.isEmpty {
+            return "thlntfs.bookmark.uuid.\(trimmedUUID).\(mountPoint)"
+        }
+        return "thlntfs.bookmark.\(mountPoint)"
+    }
+
+    nonisolated public static func bookmarkLookupKeys(mountPoint: String, uuid: String?) -> [String] {
+        let primary = primaryBookmarkKey(mountPoint: mountPoint, uuid: uuid)
+        let legacy = "thlntfs.bookmark.\(mountPoint)"
+        return primary == legacy ? [primary] : [primary, legacy]
+    }
+
+    private func resolveOrRequestDirectoryAccess(
+        mountPoint: String,
+        uuid: String?,
+        promptMessage: String,
+        isChinese: Bool? = nil
+    ) -> URL? {
+        let primaryKey = Self.primaryBookmarkKey(mountPoint: mountPoint, uuid: uuid)
+        for key in Self.bookmarkLookupKeys(mountPoint: mountPoint, uuid: uuid) {
+            if let bookmarkData = defaults.data(forKey: key) {
+                var isStale = false
+                if let resolved = try? URL(
+                    resolvingBookmarkData: bookmarkData,
+                    options: [.withSecurityScope],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                ), resolved.path == mountPoint {
+                    if isStale || key != primaryKey,
+                       let fresh = try? resolved.bookmarkData(options: [.withSecurityScope]) {
+                        defaults.set(fresh, forKey: primaryKey)
+                    }
+                    return resolved
                 }
-                return resolved
             }
         }
 
         let panel = NSOpenPanel()
-        panel.title = L10n.appName()
+        panel.title = L10n.appName(isChinese: isChinese ?? L10n.isCurrentChinese)
         panel.message = promptMessage
-        panel.prompt = L10n.text("授权访问", en: "Grant Access")
+        panel.prompt = L10n.text("授权访问", en: "Grant Access", isChinese: isChinese)
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -370,7 +407,7 @@ public final class DiskOperationController: ObservableObject {
             return nil
         }
         if let data = try? selected.bookmarkData(options: [.withSecurityScope]) {
-            defaults.set(data, forKey: key)
+            defaults.set(data, forKey: primaryKey)
         }
         return selected
     }

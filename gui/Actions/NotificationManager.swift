@@ -74,48 +74,48 @@ public final class NotificationManager: ObservableObject {
     }
 
     /// 发送卷挂载成功通知
-    public func postMountSuccess(volumeLabel: String, isReadOnly: Bool) {
-        let mode = isReadOnly ? L10n.tr("attr_read_only_val") : L10n.tr("attr_read_write_val")
+    public func postMountSuccess(volumeLabel: String, isReadOnly: Bool, isChinese: Bool? = nil) {
+        let mode = L10n.tr(isReadOnly ? "attr_read_only_val" : "attr_read_write_val", isChinese: isChinese)
         postNotification(
             prefix: "ntfs_mount",
-            title: L10n.tr("notify_mounted_title"),
-            body: L10n.tr("notify_mounted_body", volumeLabel, mode)
+            title: L10n.tr("notify_mounted_title", isChinese: isChinese),
+            body: L10n.tr("notify_mounted_body", volumeLabel, mode, isChinese: isChinese)
         )
     }
 
     /// 发送卷安全卸载通知
-    public func postUnmountSuccess(volumeLabel: String) {
+    public func postUnmountSuccess(volumeLabel: String, isChinese: Bool? = nil) {
         postNotification(
             prefix: "ntfs_unmount",
-            title: L10n.tr("notify_unmounted_title"),
-            body: L10n.tr("notify_unmounted_body", volumeLabel)
+            title: L10n.tr("notify_unmounted_title", isChinese: isChinese),
+            body: L10n.tr("notify_unmounted_body", volumeLabel, isChinese: isChinese)
         )
     }
 
     /// 发送脏日志保护性只读警告通知
-    public func postDirtyJournalWarning(volumeLabel: String) {
+    public func postDirtyJournalWarning(volumeLabel: String, isChinese: Bool? = nil) {
         postNotification(
             prefix: "ntfs_dirty",
-            title: L10n.tr("notify_dirty_title"),
-            body: L10n.tr("notify_dirty_body", volumeLabel)
+            title: L10n.tr("notify_dirty_title", isChinese: isChinese),
+            body: L10n.tr("notify_dirty_body", volumeLabel, isChinese: isChinese)
         )
     }
 
     /// 发送挂载错误通知
-    public func postMountError(volumeLabel: String, error: String) {
+    public func postMountError(volumeLabel: String, error: String, isChinese: Bool? = nil) {
         postNotification(
             prefix: "ntfs_error",
-            title: L10n.tr("notify_error_title"),
-            body: L10n.tr("notify_error_body", volumeLabel, error)
+            title: L10n.tr("notify_error_title", isChinese: isChinese),
+            body: L10n.tr("notify_error_body", volumeLabel, error, isChinese: isChinese)
         )
     }
 
     /// 发送发现新版本升级提醒通知
-    public func postUpdateAvailable(version: String) {
+    public func postUpdateAvailable(version: String, isChinese: Bool? = nil) {
         postNotification(
             prefix: "thlntfs_update",
-            title: L10n.tr("notify_update_title"),
-            body: L10n.tr("notify_update_body", version)
+            title: L10n.tr("notify_update_title", isChinese: isChinese),
+            body: L10n.tr("notify_update_body", version, isChinese: isChinese)
         )
     }
 }

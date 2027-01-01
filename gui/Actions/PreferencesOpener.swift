@@ -23,6 +23,7 @@ public final class PreferencesRouter: ObservableObject {
         if let tab {
             selectedTab = tab
         }
+        MainWindowRegistry.shared.isPreferencesVisible = true
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if let openHandler {

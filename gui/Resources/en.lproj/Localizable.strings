@@ -310,6 +310,8 @@
 "notify_dirty_body" = "\"%@\" was not safely ejected in Windows. Mounted read-only to prevent corruption.";
 "notify_error_title" = "NTFS Mount Failed";
 "notify_error_body" = "An error occurred while mounting \"%@\": %@";
+"notify_update_title" = "THLNTFS Update Available";
+"notify_update_body" = "Version %@ is now available via the Mac App Store or our website.";
 
 /* Disk Advanced Operations & Logs */
 "startup_setting_in_progress" = "Setting \"%@\" as startup disk...";

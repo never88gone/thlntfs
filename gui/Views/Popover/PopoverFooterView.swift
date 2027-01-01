@@ -54,7 +54,7 @@ public struct PopoverFooterView: View {
             }
             .buttonStyle(.glassIcon(colorScheme: colorScheme))
             .accessibilityLabel(L10n.tr("settings", isChinese: settings.isChinese))
-            .help(TooltipCopy.text(for: .settings))
+            .help(TooltipCopy.text(for: .settings, isChinese: settings.isChinese))
 
             Button {
                 onRefresh()
@@ -74,7 +74,7 @@ public struct PopoverFooterView: View {
                 Text(L10n.tr("quit", isChinese: settings.isChinese)).frame(height: 28)
             }
             .buttonStyle(.glassFooter(colorScheme: colorScheme))
-            .help(TooltipCopy.text(for: .quit))
+            .help(TooltipCopy.text(for: .quit, isChinese: settings.isChinese))
         }
     }
 }

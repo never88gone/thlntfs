@@ -11,6 +11,7 @@ use fs_ntfs::fs_core_bridge::CoreDevice;
 use fs_ntfs::fsck;
 use fs_ntfs::mft_bitmap;
 use fs_ntfs::read::{self, VOLUME_IS_DIRTY};
+use fs_ntfs::upcase::UpcaseTable;
 
 mod mutations;
 mod ops;
@@ -31,6 +32,9 @@ pub type WriteFn = Option<unsafe extern "C" fn(*mut c_void, u64, *const u8, usiz
 pub type FlushFn = Option<unsafe extern "C" fn(*mut c_void) -> c_int>;
 pub type DirentCb =
     Option<unsafe extern "C" fn(*mut c_void, *const ThlntfsDirent, u64) -> c_int>;
+pub type DirentAttrCb = Option<
+    unsafe extern "C" fn(*mut c_void, *const ThlntfsDirent, *const ThlntfsAttr, u64) -> c_int,
+>;
 
 #[repr(C)]
 pub struct ThlntfsBlockdevCfg {
@@ -105,6 +109,7 @@ pub struct ThlntfsVolume {
     pub(crate) io: Mutex<CoreDevice<Arc<CachingDevice>>>,
     pub(crate) readonly: bool,
     pub(crate) cluster_size: u32,
+    pub(crate) upcase: Option<UpcaseTable>,
 }
 
 thread_local! {
@@ -197,7 +202,7 @@ pub(crate) fn build_cached_device(
     } else {
         4096
     };
-    let cap_blocks = 2048; // ~8 MiB LRU block cache
+    let cap_blocks = 8192; // ~32 MiB LRU block cache (at 4 KiB blocks)
     if allow_write && cb_dev.is_writable() {
         Ok(CachingDevice::new(cb_dev, blk_sz, cap_blocks))
     } else {
@@ -326,10 +331,14 @@ pub extern "C" fn thlntfs_volume_mount(
             let _ = fsck::upgrade_volume_version_io(&mut io);
         }
 
+        // 挂载时预加载 $UpCase 映射表（128 KiB），避免每次 lookup_in_dir 反复从块设备加载
+        let upcase = UpcaseTable::load_io(&mut io).ok();
+
         let vol = Box::new(ThlntfsVolume {
             io: Mutex::new(io),
             readonly: !allow_write,
             cluster_size: vi.cluster_size,
+            upcase,
         });
         Box::into_raw(vol)
     })

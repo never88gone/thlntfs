@@ -71,7 +71,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         let caps = FSVolume.SupportedCapabilities()
         caps.supportsPersistentObjectIDs = true
         caps.supportsSymbolicLinks = true
-        caps.supportsHardLinks = false
+        caps.supportsHardLinks = true
         caps.supportsJournal = false
         caps.supportsActiveJournal = false
         caps.supportsSparseFiles = true
@@ -425,7 +425,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             }
             if rc != 0 {
                 let err = RustNTFSBridge.lastPOSIXError()
-                fsLog.error("removeItem failed path=\(targetPath, privacy: .public) isDir=\(ntfsItem.itemType == .directory) err=\(err.localizedDescription, privacy: .public)")
+                fsLog.error("removeItem failed record=\(ntfsItem.recordNumber) isDir=\(ntfsItem.itemType == .directory) code=\(err.code)")
                 replyHandler(err)
                 return
             }
@@ -497,39 +497,35 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
         do {
             let vol = try requireHandle()
             final class PackerCtx {
-                let vol: OpaquePointer
                 let packer: FSDirectoryEntryPacker
                 let attributes: FSItem.GetAttributesRequest?
-                init(vol: OpaquePointer, packer: FSDirectoryEntryPacker, attributes: FSItem.GetAttributesRequest?) {
-                    self.vol = vol
+                init(packer: FSDirectoryEntryPacker, attributes: FSItem.GetAttributesRequest?) {
                     self.packer = packer
                     self.attributes = attributes
                 }
             }
-            let ctx = PackerCtx(vol: vol, packer: packer, attributes: attributes)
+            let ctx = PackerCtx(packer: packer, attributes: attributes)
+            let includeAttrs = attributes != nil
             let rc = withExtendedLifetime(ctx) {
                 let opaque = Unmanaged.passUnretained(ctx).toOpaque()
-                return thlntfs_readdir(vol, dir.recordNumber, cookie.rawValue, { rawCtx, entryPtr, nextCookie in
+                return thlntfs_readdir_with_attrs(vol, dir.recordNumber, cookie.rawValue, includeAttrs, { rawCtx, entryPtr, attrPtr, nextCookie in
                     guard let rawCtx, let entryPtr else { return 0 }
                     let pctx = Unmanaged<PackerCtx>.fromOpaque(rawCtx).takeUnretainedValue()
                     let entry = entryPtr.pointee
                     let nameStr = RustNTFSBridge.extractCString(entry.name)
-                    let itemType: FSItem.ItemType = switch entry.file_type {
+                    var resolvedType: FSItem.ItemType = switch entry.file_type {
                     case UInt8(THLNTFS_FT_DIR.rawValue): .directory
                     case UInt8(THLNTFS_FT_SYMLINK.rawValue): .symlink
                     default: .file
                     }
                     var fsAttrs: FSItem.Attributes?
-                    var resolvedType = itemType
-                    if let req = pctx.attributes {
-                        var rawAttr = thlntfs_attr_t()
-                        if thlntfs_stat_record(pctx.vol, entry.record_number, &rawAttr) == 0 {
-                            let built = FSItem.Attributes()
-                            RustNTFSBridge.populateAttributes(rawAttr, into: built, wanted: req)
-                            fsAttrs = built
-                            if rawAttr.file_type == UInt8(THLNTFS_FT_SYMLINK.rawValue) {
-                                resolvedType = .symlink
-                            }
+                    if let req = pctx.attributes, let attrPtr {
+                        let rawAttr = attrPtr.pointee
+                        let built = FSItem.Attributes()
+                        RustNTFSBridge.populateAttributes(rawAttr, into: built, wanted: req)
+                        fsAttrs = built
+                        if rawAttr.file_type == UInt8(THLNTFS_FT_SYMLINK.rawValue) {
+                            resolvedType = .symlink
                         }
                     }
                     let itemID: FSItem.Identifier = entry.record_number == THLNTFS_ROOT_RECORD
@@ -619,7 +615,7 @@ final class NTFSVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperati
             }
             guard written >= 0 else {
                 let err = RustNTFSBridge.lastPOSIXError()
-                fsLog.error("write failed path=\(ntfsItem.virtualPath, privacy: .public) offset=\(offset) len=\(contents.count) code=\(err.code) msg=\(err.localizedDescription, privacy: .public)")
+                fsLog.error("write failed record=\(ntfsItem.recordNumber) offset=\(offset) len=\(contents.count) code=\(err.code)")
                 replyHandler(0, err)
                 return
             }

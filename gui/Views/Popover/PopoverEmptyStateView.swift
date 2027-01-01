@@ -50,7 +50,7 @@ public struct PopoverEmptyStateView: View {
                 }
             }
             .buttonStyle(.glassNeutral(colorScheme: colorScheme))
-            .help(TooltipCopy.text(for: .refresh))
+            .help(TooltipCopy.text(for: .refresh, isChinese: isChinese))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)

@@ -74,7 +74,11 @@ public struct VolumeDetailView: View {
                 VolumePreferencesView(
                     partition: $partition,
                     onSpotlightToggled: { disableRequest in
-                        let succeeded = diskOpController.toggleSpotlight(partition: partition, disable: disableRequest)
+                        let succeeded = diskOpController.toggleSpotlight(
+                            partition: partition,
+                            disable: disableRequest,
+                            isChinese: isChinese
+                        )
                         if succeeded {
                             partition.spotlightDisabled = disableRequest
                         }
@@ -105,13 +109,16 @@ public struct VolumeDetailView: View {
                 diskOpController: diskOpController,
                 onRenameConfirmed: { newName in
                     let targetPartition = partition
-                    Task {
-                        let ok = await diskOpController.renameVolume(partition: targetPartition, newLabel: newName)
-                        if ok {
-                            partition.label = newName
-                            onRefresh()
-                        }
+                    let ok = await diskOpController.renameVolume(
+                        partition: targetPartition,
+                        newLabel: newName,
+                        isChinese: isChinese
+                    )
+                    if ok {
+                        partition.label = newName
+                        onRefresh()
                     }
+                    return ok
                 },
                 onDismiss: { showingRenameSheet = false }
             )
@@ -210,8 +217,8 @@ public struct VolumeDetailView: View {
                 Text(isChinese ? "当前正由 macOS 原生只读驱动装载" : "Mounted by macOS Built-in Read-Only Driver")
                     .font(.system(size: 13, weight: .semibold))
                 Text(isChinese
-                     ? "若您在启用 THLNTFS 扩展前已接入该磁盘，请点击下方「卸载」并重新拔插，系统将自动切换至 THLNTFS 沙箱读写模式。"
-                     : "If connected before enabling the THLNTFS extension, click Unmount and reconnect the drive to mount read/write natively.")
+                     ? "若您在启用 THLNTFS 扩展前已接入该磁盘，请点击“卸载”安全推出设备后重新拔插，系统将自动切换至 THLNTFS 沙箱读写模式。"
+                     : "If connected before enabling THLNTFS, click Unmount to safely eject the drive and reconnect it to switch to native Read/Write mode.")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }

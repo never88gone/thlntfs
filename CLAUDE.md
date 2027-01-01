@@ -1,82 +1,42 @@
-# thlntfs
+# THLNTFS
 
-> New here? [README.md](README.md) has install/usage; [CONTRIBUTING.md](CONTRIBUTING.md) has
-> human setup steps. This file (mirrored at [AGENTS.md](AGENTS.md)) is AI-agent instructions —
-> read it before generating code in this repo, human or agent.
+> Project guide for AI agents and contributors (mirrored via [`AGENTS.md`](AGENTS.md)).
+> User-facing documentation lives in [`README.md`](README.md), [`SUPPORT.md`](SUPPORT.md), and [`PRIVACY.md`](PRIVACY.md).
 
-NTFS read/write on Apple Silicon macOS, no kernel extension, no SIP modification. Wraps `anylinuxfs` (libkrun microVM running ntfs-3g, exported to macOS over NFS on a host-only vmnet bridge). CLI first, GUI second — build order is fixed, don't jump ahead.
+**THLNTFS** (`com.never88gone.thlntfs`) is a native macOS NTFS read/write driver and disk manager built on **Apple FSKit (`FSUnaryFileSystem`)** and a **pure-Rust user-space NTFS engine** (`engine/`, powered by `rust-fs-ntfs` + `rust-fs-core`). Both the host GUI app and the `THLNTFSFileSystem` `.appex` extension run strictly inside **App Sandbox** with zero kernel extensions (KEXT), zero SIP modification, and full **Mac App Store** compatibility.
 
-Full spec: **`docs/dev/PLAN.md`** (architecture, phases, build steps) and **`docs/dev/GUI-PLAN.md`** (SwiftUI menu-bar app, button-level spec). Read the relevant phase section before writing code for it — don't work from memory of what these say. `ui/prototype.html` (the original static HTML/SVG design comp) was removed 2026-07-13 — the already-built SwiftUI screens are now the visual source of truth for colors, radii, spacing, and the vibrancy/blur recipe. Match what's already built; don't re-design.
+## Architecture & Module Map
 
-## Non-negotiables (do not re-litigate)
+- **`engine/`** — Rust `staticlib`/`rlib` (`thlntfs-ntfs-engine`, Apache-2.0 OR MIT) exposing C ABI defined in [`engine/include/thlntfs_ntfs.h`](engine/include/thlntfs_ntfs.h):
+  - `src/lib.rs`: Volume mount/unmount, `$UpCase` caching, 32 MiB LRU block cache (`CachingDevice`), `$LogFile` replay, and volume statistics.
+  - `src/ops.rs`: Directory lookup, batched `thlntfs_readdir_with_attrs`, MFT attribute mapping, read/pwrite, and data mapping-run capacity growth.
+  - `src/mutations.rs`: Item creation, symlinks, hardlinks, same-dir & cross-dir atomic move/overwrite, `$BITMAP:$I30` capacity expansion, unlink/rmdir, `fsck`, `mkfs`, and volume label updates.
+- **`extension/`** — FSKit System Extension (`com.never88gone.thlntfs.filesystem`):
+  - `NTFSFileSystem.swift`: `FSUnaryFileSystem` + `FSManageableResourceMaintenanceOperations` (`probeResource`, `loadResource`, `startCheck`, `startFormat`).
+  - `NTFSVolume.swift`: `FSVolume.Operations`, `ReadWriteOperations`, `PathConfOperations`, `RenameOperations`.
+  - `BlockDeviceIO.swift`: Sector-aligned read/write/RMW adapter bridging `FSBlockDeviceResource` to Rust callbacks.
+  - `RustNTFSBridge.swift`: Swift/C ABI attribute mapping and POSIX error translation.
+- **`gui/`** — SwiftUI Menu Bar + Disk Management App (`com.never88gone.thlntfs`):
+  - `Drives/`: Native IOKit (`IOMedia`) + `DiskArbitration` real-time disk discovery and `IOBlockStorageDriver` hardware throughput sampling (zero fake/mocked disks).
+  - `FSKit/`: `FSExtension` status detection via `FSClient.shared.installedExtensions` and System Settings deep links.
+  - `Actions/`: Sandbox-safe `NSWorkspace.unmountAndEjectDevice`, Security-Scoped Bookmark directory grants (volume rename / `.metadata_never_index` Spotlight toggle), Finder reveal, and `UNUserNotificationCenter` notifications.
+  - `Views/`: Main split window, menu-bar popover, Preferences (`General`, `Driver Performance`, `FSKit Extension`, `Diagnostics & About`), and localization (`zh-Hans` / `en`).
+- **`shared/`** — Cross-target constants ([`shared/AppConstants.swift`](shared/AppConstants.swift)) and App Store privacy manifest ([`shared/PrivacyInfo.xcprivacy`](shared/PrivacyInfo.xcprivacy)).
+- **`AppConfig.xcconfig`** — Single source of truth for `APP_DISPLAY_NAME`, `APP_VERSION`, and `APP_BUILD_NUMBER`.
 
-- **Driver:** ntfs-3g default. ntfs3 is opt-in only via `--fs-driver ntfs3`, never via an `-o` token (it's inert there).
-- **Transport:** NFS only, over vmnet-helper host-only `/30` bridge. No SMB. No loopback/`127.94.0.1` design — that's dead, don't resurrect it.
-- **NFS mount mode stays `soft`** — never switch to `hard`, it's what prevents a kernel panic on hot-unplug.
-- **Signing:** ad-hoc only (`codesign -s -`). No paid Apple Developer account, no notarization. This is why the GUI is DMG-only (never a Homebrew cask) and the CLI is a formula in the project's own tap (never homebrew-core).
-- **Every control that mounts/unmounts/touches pf/route goes through the SMJobBless XPC helper** — never a raw `sudo` shell-out from Swift UI code.
-- **Device names validated against `^disk[0-9]+s[0-9]+$`** before any shell invocation, in both CLI and GUI/helper.
-- **Platform:** Apple Silicon only. Don't add Intel fallback paths.
-- Security and connection stability outrank speed. Speed tuning (rsize/wsize/async export) is opt-in and documented as risk, never silently defaulted on.
+## Non-Negotiables
 
-## Build order
+- **Minimum OS:** **macOS 15.4** (strictly required by Apple's `FSKIT_API_AVAILABILITY_V1`). Universal Binary (`arm64` + `x86_64`). Do not lower deployment target below `15.4`.
+- **App Sandbox & Permissive Licensing:** Both app and `.appex` must stay `com.apple.security.app-sandbox = true`. Never introduce GPL/LGPL dependencies or privileged helpers / root shell-outs inside sandboxed targets.
+- **No Fake Data / No Dummy Controls:** Every displayed disk, partition slice, capacity metric, I/O speed, and toggle must come from real hardware/filesystem state.
+- **Device Validation:** Any BSD device identifier must pass `AppConstants.validateDevice(_:)` (`^disk\d+(?:s\d+)+$`); internal root disks are strictly protected from destructive operations or writes.
+- **Localization:** User-facing strings must be localized in both `gui/Resources/zh-Hans.lproj/Localizable.strings` and `gui/Resources/en.lproj/Localizable.strings`.
 
-CLI (Phase 0 → V → 1 → 2) fully working and installable before any Phase 3 GUI code. Phase 1 (pf hardening) is defense-in-depth, not blocking — CLI can ship without it and gain it later, but don't skip it silently; call it out if deferring.
+## Build & Verification Commands
 
-## Stack & environment
-
-- CLI: zsh scripts + vendored Rust/Go binaries (built via Phase V, not hand-written by us).
-- GUI: Swift + SwiftUI, menu-bar agent (`LSUIElement`, no Dock icon), macOS 13.0+ target unless a specific API forces higher — verify, don't assume.
-- Dev machine: Apple Silicon Mac. (VM-based testing isn't part of this build — no Linux VM step exists.)
-- The maintainer's language background: Python/Java, newer to Rust/Swift/shell and to CI/CD, licensing, security-policy infra. Explain non-boilerplate Rust/Swift/shell decisions briefly when introducing them; don't over-explain repeated patterns.
-
-## Working style
-
-- The maintainer reviews and decides; doesn't want to hand-write boilerplate. Generate full files/scripts, flag the specific lines that need a decision.
-- Deliver complete, consolidated output per unit of work — not incremental step-by-step prompting. A "unit" = one phase's deliverables, or one component build script, not the whole project at once.
-- Don't pause mid-task for confirmation on mechanical steps. Do stop and ask before: destructive git operations, anything touching signing/entitlements in a way that deviates from PLAN.md, or scope decisions PLAN.md leaves open (e.g. version pins not yet filled in `sources.lock`).
-- Errors get reported after the maintainer runs something, not pre-emptively hedged against. Don't pre-apologize for code that hasn't been tested yet.
-- Direct, casual, no filler, no encouragement padding. Flag scope creep against PLAN.md explicitly if a request drifts from it.
-
-## Project Identity
-
-Project: THLNTFS (com.never88gone.thlntfs).
-
-
-
-
-Everything vendored/built comes from these. Use these exact repos — don't substitute forks or mirrors without flagging it.
-
-| Component | Source | Pin method |
-|---|---|---|
-| anylinuxfs (submodule, Rust CLI + build scripts) | `https://github.com/nohajc/anylinuxfs` | git submodule, pinned commit in `build/sources.lock` |
-| libkrun (Cargo dep of anylinuxfs + vmrunner-sys) | `https://github.com/containers/libkrun`, branch `stable-1.19.x` | `Cargo.lock` exact commit — not hand-edited |
-| libkrunfw (kernel image + modules, vendored prebuilt) | `https://github.com/nohajc/libkrunfw/releases` — this is nohajc's fork, NOT `containers/libkrunfw` upstream | version + sha256 in `build/sources.lock` |
-| vmnet-helper (Apple-signed, vendored prebuilt) | `https://github.com/nirs/vmnet-helper/releases` | version + sha256 in `build/sources.lock` |
-| gvproxy (built from source, pure Go) | `https://github.com/containers/gvisor-tap-vsock`, tag `v0.8.9` (verify against anylinuxfs's `download-dependencies.sh` for drift before building) | commit in `build/sources.lock` |
-| Alpine rootfs base (pulled by init-rootfs via umoci) | Docker Hub `alpine` image | exact tag + linux/arm64 digest in `build/sources.lock`; scratch-build patches embed the immutable digest-only pull reference in both runtime binaries, and packaging rejects floating defaults |
-
-Don't fetch: `init-freebsd` (containers/libkrun releases) — FreeBSD guest init, not needed for NTFS, do not add to `sources.lock` or `fetch-prebuilt.sh`.
-
-## Dependency trimming — build only what NTFS/CLI/macOS-arm64 needs
-
-We are not copying anylinuxfs's already-compiled binaries or its full default build — we build from source ourselves specifically so unnecessary parts can be cut. Every vendored/built artifact should be justified by: does the CLI (and later GUI) need this for NTFS mount/unmount on Apple Silicon? If not, cut it.
-
-**First Phase V task, before any build script is written: audit the real source.** Claude Code has `git clone` access this chat didn't — use it. Clone the `nohajc/anylinuxfs` submodule per V.2, then actually read (don't guess from memory or search snippets):
-- `init-rootfs/default-alpine-packages.txt` — the real current package list. One confirmed data point from a public error log: it's 13 packages including `bash`, `blkid`, `btrfs-progs` — the rest were not verified and should not be assumed. Read the actual file and cut anything not required for {ntfs-3g mount, rpc.nfsd export, blkid-based device detection}. Filesystem tools for fs types thlntfs doesn't support (btrfs-progs, xfsprogs, zfs userspace, mdadm/lvm2 if not needed for the target use case) are the likely cut candidates — but confirm against the real file and against what ntfs-3g/rpc.nfsd actually depend on before removing anything, since some "unrelated-looking" packages may be transitive requirements.
-- `anylinuxfs/Cargo.toml`, `vmproxy/Cargo.toml`, `vmrunner-sys/Cargo.toml` — the actual current feature flags, not just the `freebsd` one PLAN.md already names.
-- `init-rootfs/main.go` and its go.mod — confirm which OCI/umoci pull options and embedded config are or aren't needed.
-
-Known cuts already decided in PLAN.md — treat these as settled, not open questions:
-
-- **Drop `freebsd-bootstrap` entirely and the FreeBSD `vmproxy-bsd` cross-build.** Optional guest support for FreeBSD filesystems, irrelevant to NTFS, pulls in a separate nightly toolchain + `-Z build-std` cross-build for zero feature value.
-- **Test dropping the `freebsd` feature flag** (`-F freebsd`) from the `anylinuxfs` and `vmproxy` Cargo builds. Confirm it still compiles clean without the flag before committing to it — don't drop blind.
-- **Never fetch `init-freebsd`** from libkrun releases (see table above).
-
-Beyond this settled list: if a build step, Cargo feature, Alpine package, or fetched artifact isn't clearly required for {NTFS mount, ntfs-3g default / ntfs3 opt-in, NFS export over vmnet, Apple Silicon}, don't silently include it — call it out and confirm with the maintainer before adding it to `sources.lock`, `build-all.sh`, or the Alpine package list. This is an ongoing decision, not a one-time pass — re-check it any time a new upstream component gets pulled in. Never remove a package/feature without confirming it isn't a transitive dependency of something that is needed (e.g. `blkid` looks droppable but is almost certainly required for disk identification — verify before cutting, don't cut on name alone).
-
-
-
-- After Phase V: `vendor/bin/anylinuxfs list` works with zero brew taps beyond build-toolchain ones; runtime kernel image matches the `sources.lock` pin, not whatever libkrun's build-time libkrunfw dragged in.
-- Before any Homebrew formula work: confirm ad-hoc signed binaries carry no quarantine xattr from the install path used.
-- Before Phase 3 starts: Phase 2 CLI deliverables in PLAN.md are all checked off.
+- Rust static library (universal): `./build/build-rust.sh`
+- Rust unit & integration tests: `cd engine && cargo test`
+- Generate Xcode project & build: `xcodegen generate && xcodebuild -project THLNTFS.xcodeproj -scheme THLNTFS -configuration Release build`
+- Swift unit tests: `xcodebuild -project THLNTFS.xcodeproj -scheme THLNTFSTests -destination 'platform=macOS' test`
+- Preflight & signing audit: `./build/preflight.sh`
+- Bump build number (`YYDDDHHMM`): `./build/bump-build.sh`

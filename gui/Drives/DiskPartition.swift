@@ -95,6 +95,30 @@ public struct DiskPartition: Identifiable, Hashable, Sendable {
         ByteCountFormatter.string(fromByteCount: freeBytes, countStyle: .file)
     }
 
+    /// 校验 NTFS 卷标是否满足长度（<= 32 字符）及禁止字符规则；合法返回 `nil`，否则返回本地化错误提示
+    public static func validateNTFSVolumeLabel(_ rawLabel: String, isChinese: Bool? = nil) -> String? {
+        let trimmed = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return L10n.text("卷标名称不能为空", en: "Volume label cannot be empty.", isChinese: isChinese)
+        }
+        if trimmed.count > 32 {
+            return L10n.text(
+                "NTFS 卷标长度不能超过 32 个字符（当前 \(trimmed.count) 个）",
+                en: "NTFS volume label must be 32 characters or fewer (currently \(trimmed.count)).",
+                isChinese: isChinese
+            )
+        }
+        let forbidden = CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)
+        if trimmed.rangeOfCharacter(from: forbidden) != nil {
+            return L10n.text(
+                "卷标不能包含 \\ / : * ? \" < > | 或控制字符",
+                en: "Label cannot contain \\ / : * ? \" < > | or control characters.",
+                isChinese: isChinese
+            )
+        }
+        return nil
+    }
+
     public init(
         id: String = UUID().uuidString,
         bsdName: String,

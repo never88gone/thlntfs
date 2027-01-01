@@ -183,7 +183,10 @@ public struct MainWindowView: View {
             syncPartitions()
         }
         .onChange(of: driveScanner.drives) { _ in
-            syncPartitions()
+            Task {
+                _ = await systemScanner.scan()
+                syncPartitions()
+            }
         }
         .background(WindowCloseInterceptor())
     }
@@ -350,11 +353,14 @@ public struct MainWindowView: View {
 }
 
 @MainActor
-public final class MainWindowRegistry {
+public final class MainWindowRegistry: ObservableObject {
     public static let shared = MainWindowRegistry()
     public weak var window: NSWindow?
+    @Published public var isWindowVisible: Bool = true
+    @Published public var isPreferencesVisible: Bool = false
 
     public func show() {
+        isWindowVisible = true
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if let window {
@@ -362,6 +368,17 @@ public final class MainWindowRegistry {
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }
+    }
+
+    public func markMainWindowHidden() {
+        isWindowVisible = false
+        refreshActivationPolicy()
+    }
+
+    public func refreshActivationPolicy() {
+        guard !isWindowVisible, !isPreferencesVisible else { return }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        NSApp.setActivationPolicy(.accessory)
     }
 }
 
@@ -371,6 +388,7 @@ private struct WindowCloseInterceptor: NSViewRepresentable {
         DispatchQueue.main.async {
             if let window = view.window {
                 MainWindowRegistry.shared.window = window
+                MainWindowRegistry.shared.isWindowVisible = window.isVisible
                 window.isReleasedWhenClosed = false
                 window.delegate = context.coordinator
             }
@@ -385,8 +403,17 @@ private struct WindowCloseInterceptor: NSViewRepresentable {
     }
 
     class Coordinator: NSObject, NSWindowDelegate {
+        func windowDidBecomeKey(_ notification: Notification) {
+            Task { @MainActor in
+                MainWindowRegistry.shared.isWindowVisible = true
+            }
+        }
+
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             sender.orderOut(nil)
+            Task { @MainActor in
+                MainWindowRegistry.shared.markMainWindowHidden()
+            }
             return false
         }
     }

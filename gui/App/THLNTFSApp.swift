@@ -160,6 +160,7 @@ struct THLNTFSApp: App {
                         drives: newDrives,
                         openFinderOnMount: settings.openFinderOnMount,
                         notificationsEnabled: settings.notificationsEnabled,
+                        isChinese: settings.isChinese,
                         finderOpener: finderOpener,
                         notificationManager: notificationManager
                     )

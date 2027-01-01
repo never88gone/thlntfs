@@ -78,7 +78,7 @@ public struct DriveRow: View {
                 VStack(spacing: 6) {
                     if drive.isReadOnly {
                         if SystemDiskScanner.isSandboxed {
-                            Text(isChinese ? "当前受系统只读保护，点击卸载后重新插拔即可自动读写" : "Read-only by system. Unmount and reconnect for native Read/Write")
+                            Text(isChinese ? "当前受系统只读保护，点击卸载安全推出后重插即可自动读写" : "Read-only by system. Unmount to safely eject, then reconnect for Read/Write")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,7 +116,7 @@ public struct DriveRow: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassDestructive(colorScheme: colorScheme))
-                        .help(TooltipCopy.text(for: .unmount))
+                        .help(TooltipCopy.text(for: .unmount, isChinese: isChinese))
                     }
                 }
             } else {
@@ -125,7 +125,7 @@ public struct DriveRow: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassNeutral(colorScheme: colorScheme))
-                .help(TooltipCopy.text(for: .mount))
+                .help(TooltipCopy.text(for: .mount, isChinese: isChinese))
             }
         }
         .padding(.vertical, 2)

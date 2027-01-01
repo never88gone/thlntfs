@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import DiskArbitration
 
 /// 2.0 面向 FSKit 沙箱架构的已识别存储卷模型
 public struct Drive: Identifiable, Equatable, Sendable {
@@ -13,6 +14,7 @@ public struct Drive: Identifiable, Equatable, Sendable {
     public let isMountedBySystemReadOnly: Bool
     public let totalBytes: Int64
     public let freeBytes: Int64
+    public let uuid: String
 
     public var id: String { identifier }
     public var isMounted: Bool { mountPoint != nil && !(mountPoint?.isEmpty ?? true) }
@@ -27,7 +29,8 @@ public struct Drive: Identifiable, Equatable, Sendable {
         isReadOnly: Bool = false,
         isMountedBySystemReadOnly: Bool = false,
         totalBytes: Int64 = 0,
-        freeBytes: Int64 = 0
+        freeBytes: Int64 = 0,
+        uuid: String = ""
     ) {
         self.identifier = identifier
         self.bsdName = bsdName ?? identifier
@@ -39,10 +42,77 @@ public struct Drive: Identifiable, Equatable, Sendable {
         self.isMountedBySystemReadOnly = isMountedBySystemReadOnly
         self.totalBytes = totalBytes
         self.freeBytes = freeBytes
+        self.uuid = uuid
     }
 }
 
-/// 外置 NTFS 卷扫描与生命周期控制器（纯 IOKit/DiskArbitration 原生探测，无子进程伪造数据）
+/// 基于 macOS DiskArbitration 的零轮询事件监听器（250ms 防抖合批，实时捕捉插拔与挂载属性变更）
+private final class DiskArbitrationWatcher: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.never88gone.thlntfs.da-watcher")
+    private let lock = NSLock()
+    private var session: DASession?
+    private var pendingWork: DispatchWorkItem?
+    private let onEvent: @MainActor () -> Void
+
+    init(onEvent: @escaping @MainActor () -> Void) {
+        self.onEvent = onEvent
+    }
+
+    func start() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard session == nil, let newSession = DASessionCreate(kCFAllocatorDefault) else {
+            return
+        }
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        let callback: @convention(c) (DADisk, UnsafeMutableRawPointer?) -> Void = { _, rawCtx in
+            guard let rawCtx else { return }
+            Unmanaged<DiskArbitrationWatcher>.fromOpaque(rawCtx).takeUnretainedValue().scheduleRefresh()
+        }
+        let descCallback: @convention(c) (DADisk, CFArray, UnsafeMutableRawPointer?) -> Void = { _, _, rawCtx in
+            guard let rawCtx else { return }
+            Unmanaged<DiskArbitrationWatcher>.fromOpaque(rawCtx).takeUnretainedValue().scheduleRefresh()
+        }
+        DARegisterDiskAppearedCallback(newSession, nil, callback, ctx)
+        DARegisterDiskDisappearedCallback(newSession, nil, callback, ctx)
+        DARegisterDiskDescriptionChangedCallback(newSession, nil, nil, descCallback, ctx)
+        DASessionSetDispatchQueue(newSession, queue)
+        self.session = newSession
+    }
+
+    func stop() {
+        lock.lock()
+        pendingWork?.cancel()
+        pendingWork = nil
+        let activeSession = session
+        session = nil
+        lock.unlock()
+
+        if let activeSession {
+            DASessionSetDispatchQueue(activeSession, nil)
+        }
+    }
+
+    private func scheduleRefresh() {
+        lock.lock()
+        pendingWork?.cancel()
+        let handler = onEvent
+        let work = DispatchWorkItem {
+            Task { @MainActor in
+                handler()
+            }
+        }
+        pendingWork = work
+        lock.unlock()
+        queue.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+/// 外置 NTFS 卷扫描与生命周期控制器（DiskArbitration 实时事件监听 + 低频兜底容量对账）
 @MainActor
 public final class NTFSDriveScanner: ObservableObject {
     @Published public private(set) var drives: [Drive] = []
@@ -51,15 +121,28 @@ public final class NTFSDriveScanner: ObservableObject {
     @Published public private(set) var isMounting: Bool = false
 
     private var pollTask: Task<Void, Never>?
+    private var daWatcher: DiskArbitrationWatcher?
+    private var pendingRefresh: Bool = false
 
     public init() {}
 
     deinit {
         pollTask?.cancel()
+        daWatcher?.stop()
     }
 
-    public func startPolling(interval: Duration = .seconds(3)) {
+    public func startPolling(interval: Duration = .seconds(20)) {
         pollTask?.cancel()
+        daWatcher?.stop()
+
+        let watcher = DiskArbitrationWatcher { [weak self] in
+            Task { @MainActor in
+                await self?.refresh()
+            }
+        }
+        watcher.start()
+        self.daWatcher = watcher
+
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -71,15 +154,24 @@ public final class NTFSDriveScanner: ObservableObject {
     public func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        daWatcher?.stop()
+        daWatcher = nil
     }
 
     public func refresh() async {
+        if isScanning {
+            pendingRefresh = true
+            return
+        }
         isScanning = true
-        defer { isScanning = false }
-        let scanned = await Task.detached(priority: .userInitiated) {
-            Self.scanExternalNTFSVolumes()
-        }.value
-        self.drives = scanned
+        repeat {
+            pendingRefresh = false
+            let scanned = await Task.detached(priority: .userInitiated) {
+                Self.scanExternalNTFSVolumes()
+            }.value
+            self.drives = scanned
+        } while pendingRefresh && !Task.isCancelled
+        isScanning = false
     }
 
     /// 尝试读写挂载 NTFS 卷（非沙盒模式下可执行 mount -F；沙盒环境下如实引导弹窗推出重插）
@@ -156,7 +248,8 @@ public final class NTFSDriveScanner: ObservableObject {
                     isReadOnly: part.isReadOnly,
                     isMountedBySystemReadOnly: part.mountedByAppleReadOnlyNTFS,
                     totalBytes: part.totalBytes,
-                    freeBytes: part.freeBytes
+                    freeBytes: part.freeBytes,
+                    uuid: part.uuid
                 )
             }
     }

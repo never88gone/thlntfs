@@ -8,21 +8,26 @@ public protocol WorkspaceOpening {
 
 extension NSWorkspace: WorkspaceOpening {
     public func openPathInFinder(_ path: String) -> Bool {
+        openPathInFinder(path, uuid: nil)
+    }
+
+    public func openPathInFinder(_ path: String, uuid: String? = nil) -> Bool {
         let url = URL(fileURLWithPath: path)
 
-        let bookmarkKey = "thlntfs.bookmark.\(path)"
-        if let bookmarkData = UserDefaults.standard.data(forKey: bookmarkKey) {
-            var isStale = false
-            if let scoped = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            ), scoped.path == path {
-                let started = scoped.startAccessingSecurityScopedResource()
-                let opened = NSWorkspace.shared.open(scoped)
-                if started { scoped.stopAccessingSecurityScopedResource() }
-                if opened { return true }
+        for bookmarkKey in DiskOperationController.bookmarkLookupKeys(mountPoint: path, uuid: uuid) {
+            if let bookmarkData = UserDefaults.standard.data(forKey: bookmarkKey) {
+                var isStale = false
+                if let scoped = try? URL(
+                    resolvingBookmarkData: bookmarkData,
+                    options: [.withSecurityScope],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                ), scoped.path == path {
+                    let started = scoped.startAccessingSecurityScopedResource()
+                    let opened = NSWorkspace.shared.open(scoped)
+                    if started { scoped.stopAccessingSecurityScopedResource() }
+                    if opened { return true }
+                }
             }
         }
 
@@ -58,7 +63,11 @@ public final class FinderOpener {
         let targetPath = [mountPoint, drive.mountPoint]
             .compactMap { $0 }
             .first { !$0.isEmpty } ?? Self.mountPoint(for: drive)
-        workspace.openPathInFinder(targetPath)
+        if let ws = workspace as? NSWorkspace {
+            _ = ws.openPathInFinder(targetPath, uuid: drive.uuid.isEmpty ? nil : drive.uuid)
+        } else {
+            workspace.openPathInFinder(targetPath)
+        }
     }
 
     static func mountPoint(for drive: Drive) -> String {
