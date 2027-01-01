@@ -6,20 +6,22 @@ final class THLNTFSUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        // 若桌面上残留系统通知授权弹窗，自动点击允许/好以免遮挡界面点击
-        let unc = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
-        if unc.exists {
-            let allowBtn = unc.buttons.matching(
-                NSPredicate(format: "title IN {'允许', '好', '不允许', 'Allow', 'OK', \"Don't Allow\"}")
-            ).firstMatch
-            if allowBtn.exists {
-                allowBtn.click()
-            }
-        }
         app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-UITesting"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
+        dismissSystemNotificationPromptIfNeeded()
         app.activate()
+    }
+
+    private func dismissSystemNotificationPromptIfNeeded() {
+        let unc = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        guard unc.exists else { return }
+        let allowBtn = unc.buttons.matching(
+            NSPredicate(format: "title IN {'允许', '好', '不允许', 'Allow', 'OK', \"Don't Allow\"}")
+        ).firstMatch
+        if allowBtn.waitForExistence(timeout: 2) {
+            allowBtn.click()
+        }
     }
 
     override func tearDownWithError() throws {
@@ -27,8 +29,10 @@ final class THLNTFSUITests: XCTestCase {
     }
 
     private func waitMainWindow() -> XCUIElement {
+        dismissSystemNotificationPromptIfNeeded()
         let win = app.windows.firstMatch
         XCTAssertTrue(win.waitForExistence(timeout: 10), "主管理窗口未能及时显示")
+        dismissSystemNotificationPromptIfNeeded()
         return win
     }
 
@@ -295,6 +299,10 @@ final class THLNTFSUITests: XCTestCase {
         XCTAssertTrue(reopenMainBtn.waitForExistence(timeout: 5), "菜单栏弹窗中应有打开主管理窗口按钮")
         reopenMainBtn.click()
         XCTAssertTrue(mainSearchField.waitForExistence(timeout: 5), "点击后应重新显示主管理窗口")
+        let fgDeadline = Date().addingTimeInterval(3.0)
+        while app.state != .runningForeground && Date() < fgDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
         XCTAssertEqual(app.state, .runningForeground, "重新打开主窗口后应恢复前台激活状态")
     }
 }
