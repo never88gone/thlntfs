@@ -116,6 +116,8 @@ public struct SidebarDiskRow: View {
                 .stroke(isSelected ? Color.ntfsBlue.opacity(0.2) : Color.clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar_row_\(partition.bsdName)")
     }
 
     private var iconName: String {

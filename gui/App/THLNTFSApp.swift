@@ -141,7 +141,8 @@ struct THLNTFSApp: App {
                         return
                     }
                     autoMountManager.isAutoMountEnabled = settings.autoMountNewDrives
-                    if settings.notificationsEnabled {
+                    let isUITesting = ProcessInfo.processInfo.arguments.contains("-UITesting")
+                    if settings.notificationsEnabled && !isUITesting {
                         notificationManager.requestAuthorization()
                     }
                     await extensionManager.refreshStatus()

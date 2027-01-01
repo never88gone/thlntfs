@@ -59,6 +59,12 @@ targets:
           - "@executable_path/../Frameworks"
         ENABLE_TESTABILITY: YES
         COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Debug:
+          DEVELOPMENT_TEAM: "876385K952"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Development"
+          PROVISIONING_PROFILE_SPECIFIER: "THLNTFS Mac Dev"
 
   THLNTFSFileSystem:
     type: extensionkit-extension
@@ -90,6 +96,12 @@ targets:
           - "-lthlntfs_ntfs"
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
+      configs:
+        Debug:
+          DEVELOPMENT_TEAM: "876385K952"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Apple Development"
+          PROVISIONING_PROFILE_SPECIFIER: "THLNTFS FileSystem Mac Dev"
 
   THLNTFSTests:
     type: bundle.unit-test
@@ -114,6 +126,29 @@ targets:
           - "$(inherited)"
           - "-lthlntfs_ntfs"
         SWIFT_OBJC_BRIDGING_HEADER: extension/THLNTFSFileSystem-Bridging-Header.h
+      configs:
+        Debug:
+          DEVELOPMENT_TEAM: "876385K952"
+          CODE_SIGN_STYLE: Automatic
+          CODE_SIGN_IDENTITY: "Apple Development"
+
+  THLNTFSUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: uitests
+    dependencies:
+      - target: THLNTFS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.never88gone.thlntfs.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: THLNTFS
+      configs:
+        Debug:
+          DEVELOPMENT_TEAM: "876385K952"
+          CODE_SIGN_STYLE: Automatic
+          CODE_SIGN_IDENTITY: "Apple Development"
 
 schemes:
   THLNTFS:
@@ -122,6 +157,8 @@ schemes:
         THLNTFS: all
         THLNTFSFileSystem: all
         THLNTFSTests: [test]
+        THLNTFSUITests: [test]
     test:
       targets:
         - THLNTFSTests
+        - THLNTFSUITests

@@ -154,6 +154,7 @@ public struct DriverPerformanceTab: View {
                 .background(color.opacity(0.12))
                 .foregroundColor(color)
                 .clipShape(Capsule())
+                .accessibilityIdentifier("driver_metric_\(value)")
         }
         .padding(10)
         .background(Color.ntfsSecondaryBackground)

@@ -404,14 +404,14 @@ private struct WindowCloseInterceptor: NSViewRepresentable {
 
     class Coordinator: NSObject, NSWindowDelegate {
         func windowDidBecomeKey(_ notification: Notification) {
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 MainWindowRegistry.shared.isWindowVisible = true
             }
         }
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             sender.orderOut(nil)
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 MainWindowRegistry.shared.markMainWindowHidden()
             }
             return false

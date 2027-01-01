@@ -145,6 +145,7 @@ public struct DiagnosticsAboutTab: View {
                             )
                             .font(.system(size: 10.5))
                             .foregroundColor(.secondary)
+                            .accessibilityIdentifier("about_min_os")
 
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark.seal.fill")

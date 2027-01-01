@@ -145,6 +145,7 @@ public struct VolumeDetailView: View {
                 HStack(spacing: 8) {
                     Text(partition.label)
                         .font(.system(size: 22, weight: .bold))
+                        .accessibilityIdentifier("volume_detail_title")
 
                     Button(action: { showingRenameSheet = true }) {
                         Image(systemName: "pencil.circle.fill")
@@ -154,6 +155,7 @@ public struct VolumeDetailView: View {
                     .buttonStyle(.plain)
                     .help(L10n.tr("rename_tooltip", isChinese: isChinese))
                     .disabled(partition.isInternal || !partition.isMounted || partition.isReadOnly)
+                    .accessibilityIdentifier("volume_rename_button")
                 }
 
                 HStack(spacing: 8) {
@@ -193,6 +195,7 @@ public struct VolumeDetailView: View {
                 Text(statusText)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(statusDotColor)
+                    .accessibilityIdentifier("volume_detail_status")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)

@@ -71,18 +71,21 @@ public struct RenameVolumeSheet: View {
                     Text(L10n.tr("rename_char_count_format", trimmedLabel.count, isChinese: isChinese))
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(trimmedLabel.count > 32 ? Color.ntfsRed : .secondary)
+                        .accessibilityIdentifier("rename_char_count")
                 }
 
                 TextField(L10n.tr("rename_placeholder", isChinese: isChinese), text: $newLabel)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 13, weight: .medium))
                     .disabled(isSubmitting)
+                    .accessibilityIdentifier("rename_text_field")
 
                 if let validationError, !trimmedLabel.isEmpty {
                     Text(validationError)
                         .font(.system(size: 11))
                         .foregroundColor(Color.ntfsRed)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("rename_validation_error")
                 } else {
                     Text(L10n.tr("rename_hint", isChinese: isChinese))
                         .font(.system(size: 10.5))
@@ -134,6 +137,7 @@ public struct RenameVolumeSheet: View {
                 .tint(Color.ntfsBlue)
                 .shadow(color: Color.ntfsBlue.opacity(0.25), radius: 3, x: 0, y: 1)
                 .disabled(validationError != nil || isSubmitting)
+                .accessibilityIdentifier("rename_confirm_button")
             }
         }
         .padding(22)
