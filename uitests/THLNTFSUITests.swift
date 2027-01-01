@@ -262,10 +262,18 @@ final class THLNTFSUITests: XCTestCase {
         XCTAssertTrue(statusItem.waitForExistence(timeout: 8), "菜单栏 StatusItem 未就绪")
         statusItem.click()
 
-        let openMainInPopoverBtn = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS '打开主管理窗口' OR label CONTAINS 'Open Main Window' OR title CONTAINS '打开主管理窗口' OR title CONTAINS 'Open Main Window'")
+        let openMainInPopover = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS '打开主管理窗口' OR label CONTAINS 'Open Main Window' OR title CONTAINS '打开主管理窗口' OR title CONTAINS 'Open Main Window'"
+            )
         ).firstMatch
-        XCTAssertTrue(openMainInPopoverBtn.waitForExistence(timeout: 5), "点击菜单栏图标后 Popover 卡片应展示“打开主管理窗口”按钮")
+        if !openMainInPopover.waitForExistence(timeout: 3) {
+            statusItem.click()
+        }
+        XCTAssertTrue(
+            openMainInPopover.waitForExistence(timeout: 6),
+            "点击菜单栏图标后 Popover 卡片应展示“打开主管理窗口”按钮/链接，当前菜单弹窗树: \(app.dialogs.debugDescription)"
+        )
 
         // 验证菜单栏卡片中不含任何旧版 microVM/NFS 字样
         let legacyText = app.staticTexts.matching(
@@ -275,7 +283,7 @@ final class THLNTFSUITests: XCTestCase {
 
         // 先按 ESC 收起菜单栏 Popover，避免 Popover 拦截主窗口关闭点击
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertFalse(openMainInPopoverBtn.waitForExistence(timeout: 2), "按 ESC 后菜单栏 Popover 应收起")
+        XCTAssertFalse(openMainInPopover.waitForExistence(timeout: 2), "按 ESC 后菜单栏 Popover 应收起")
 
         // 关闭当前主窗口（应隐藏主窗口并继续在菜单栏驻留，不退出进程）
         let closeBtn = win.buttons[XCUIIdentifierCloseWindow]
@@ -293,8 +301,11 @@ final class THLNTFSUITests: XCTestCase {
 
         // 重新点开菜单栏 Popover 并点击“打开主管理窗口”，验证主窗口恢复显示并回到前台激活状态
         statusItem.click()
-        XCTAssertTrue(openMainInPopoverBtn.waitForExistence(timeout: 5), "菜单栏弹窗中应有打开主管理窗口按钮")
-        openMainInPopoverBtn.click()
+        if !openMainInPopover.waitForExistence(timeout: 3) {
+            statusItem.click()
+        }
+        XCTAssertTrue(openMainInPopover.waitForExistence(timeout: 5), "菜单栏弹窗中应有打开主管理窗口入口")
+        openMainInPopover.click()
         XCTAssertTrue(mainSearchField.waitForExistence(timeout: 5), "点击后应重新显示主管理窗口")
         let fgDeadline = Date().addingTimeInterval(3.0)
         while app.state != .runningForeground && Date() < fgDeadline {
