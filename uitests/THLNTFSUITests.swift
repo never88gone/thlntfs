@@ -220,7 +220,7 @@ final class THLNTFSUITests: XCTestCase {
             "关于页应显示 Telegram 频道入口"
         )
 
-        // 3c. 切回“常规”测试实时切换英文后再切回中文/跟随系统
+        // 3c. 切回“常规”测试实时切换英文后再切回“跟随系统 / System Default”
         let generalTab = prefsWin.descendants(matching: .any).matching(
             NSPredicate(format: "label == '常规' OR title == '常规' OR label == 'General' OR title == 'General'")
         ).firstMatch
@@ -228,7 +228,7 @@ final class THLNTFSUITests: XCTestCase {
         generalTab.click()
 
         langPicker.click()
-        let englishMenuItem = app.menuItems.matching(
+        let englishMenuItem = langPicker.menuItems.matching(
             NSPredicate(format: "title CONTAINS 'English' OR label CONTAINS 'English'")
         ).firstMatch
         XCTAssertTrue(englishMenuItem.waitForExistence(timeout: 3))
@@ -239,10 +239,10 @@ final class THLNTFSUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(enAboutTab.waitForExistence(timeout: 5), "切换为 English 后选项卡应立即变为英文")
 
-        // 恢复跟随系统 / 中文，保证测试环境整洁
+        // 精准匹配弹窗内的 “System Default” / “跟随系统”，避免误触顶部 Apple 菜单的 "System Information"
         langPicker.click()
-        let systemMenuItem = app.menuItems.matching(
-            NSPredicate(format: "title CONTAINS 'System' OR title CONTAINS '跟随系统'")
+        let systemMenuItem = langPicker.menuItems.matching(
+            NSPredicate(format: "title == 'System Default' OR title == '跟随系统' OR label == 'System Default' OR label == '跟随系统'")
         ).firstMatch
         if systemMenuItem.waitForExistence(timeout: 2) {
             systemMenuItem.click()
@@ -251,21 +251,21 @@ final class THLNTFSUITests: XCTestCase {
         }
     }
 
-    /// 4. 验证菜单栏 Popover 与主窗口关闭隐藏后不退出、且可从菜单栏重新唤起
+    /// 4. 验证菜单栏 Popover（兼容 FSKit 已就绪主视图与未开启扩展引导视图）及主窗口关闭后驻留与唤起
     func testMenuBarPopoverAndWindowReopenLifecycle() throws {
         let win = waitMainWindow()
         let mainSearchField = app.textFields["sidebar_search_field"]
         XCTAssertTrue(mainSearchField.waitForExistence(timeout: 5), "主窗口内应显示侧边栏搜索框")
 
-        // 验证菜单栏图标存在并可点开弹出卡片
+        // 验证菜单栏图标存在并可点开弹出卡片（无论扩展是否开启均含“打开主管理窗口 / Open Main Window”按钮）
         let statusItem = app.statusItems.firstMatch
         XCTAssertTrue(statusItem.waitForExistence(timeout: 8), "菜单栏 StatusItem 未就绪")
         statusItem.click()
 
-        let refreshPopoverBtn = app.buttons.matching(
-            NSPredicate(format: "label == '刷新状态' OR title == '刷新状态' OR label == 'Refresh'")
+        let openMainInPopoverBtn = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS '打开主管理窗口' OR label CONTAINS 'Open Main Window' OR title CONTAINS '打开主管理窗口' OR title CONTAINS 'Open Main Window'")
         ).firstMatch
-        XCTAssertTrue(refreshPopoverBtn.waitForExistence(timeout: 5), "点击菜单栏图标后 Popover 卡片应显示刷新按钮")
+        XCTAssertTrue(openMainInPopoverBtn.waitForExistence(timeout: 5), "点击菜单栏图标后 Popover 卡片应展示“打开主管理窗口”按钮")
 
         // 验证菜单栏卡片中不含任何旧版 microVM/NFS 字样
         let legacyText = app.staticTexts.matching(
@@ -275,7 +275,7 @@ final class THLNTFSUITests: XCTestCase {
 
         // 先按 ESC 收起菜单栏 Popover，避免 Popover 拦截主窗口关闭点击
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertFalse(refreshPopoverBtn.waitForExistence(timeout: 2), "按 ESC 后菜单栏 Popover 应收起")
+        XCTAssertFalse(openMainInPopoverBtn.waitForExistence(timeout: 2), "按 ESC 后菜单栏 Popover 应收起")
 
         // 关闭当前主窗口（应隐藏主窗口并继续在菜单栏驻留，不退出进程）
         let closeBtn = win.buttons[XCUIIdentifierCloseWindow]
@@ -293,11 +293,8 @@ final class THLNTFSUITests: XCTestCase {
 
         // 重新点开菜单栏 Popover 并点击“打开主管理窗口”，验证主窗口恢复显示并回到前台激活状态
         statusItem.click()
-        let reopenMainBtn = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS '打开主管理窗口' OR label CONTAINS 'Open Main Window'")
-        ).firstMatch
-        XCTAssertTrue(reopenMainBtn.waitForExistence(timeout: 5), "菜单栏弹窗中应有打开主管理窗口按钮")
-        reopenMainBtn.click()
+        XCTAssertTrue(openMainInPopoverBtn.waitForExistence(timeout: 5), "菜单栏弹窗中应有打开主管理窗口按钮")
+        openMainInPopoverBtn.click()
         XCTAssertTrue(mainSearchField.waitForExistence(timeout: 5), "点击后应重新显示主管理窗口")
         let fgDeadline = Date().addingTimeInterval(3.0)
         while app.state != .runningForeground && Date() < fgDeadline {
